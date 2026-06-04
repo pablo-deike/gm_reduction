@@ -1,4 +1,5 @@
 import itertools
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -16,7 +17,7 @@ from gmtorch.optimizer import (
     second_moment_match_hard,
     second_moment_match_soft,
 )
-from gmtorch.training import TrainingConfig, run_training
+from training import TrainingConfig, run_training
 
 K_TARGET = 5
 K_PRED = 2
@@ -47,6 +48,9 @@ def _combo_label(sum_hard: bool, weights_hard: bool, moment_hard: bool, cov_hard
 def _combo_code(sum_hard: bool, weights_hard: bool, moment_hard: bool, cov_hard: bool) -> str:
     return f"{'H' if sum_hard else 'S'}{'H' if weights_hard else 'S'}{'H' if moment_hard else 'S'}{'H' if cov_hard else 'S'}"
 
+
+DATA_DIR = Path(__file__).parent.parent / "data"
+FIGURES_DIR = Path(__file__).parent.parent / "figures"
 
 parquet_records: list[dict] = []
 
@@ -126,11 +130,12 @@ for sum_hard, weights_hard, moment_hard, cov_hard in constraint_combinations:
                 })
 
     plt.tight_layout()
-    filename = f"constraint_search_{code}.png"
+    filename = FIGURES_DIR / f"constraint_search_{code}.png"
     plt.savefig(filename, dpi=150)
     plt.close()
     print(f"  Saved: {filename}")
 
-pl.DataFrame(parquet_records).write_parquet("constraint_search_results.parquet")
-print("\nSaved: constraint_search_results.parquet")
+parquet_path = DATA_DIR / "constraint_search_results.parquet"
+pl.DataFrame(parquet_records).write_parquet(parquet_path)
+print(f"\nSaved: {parquet_path}")
 

@@ -1,8 +1,11 @@
-import polars as pl
-import matplotlib.pyplot as plt
+from pathlib import Path
 
-PARQUET_PATH = "constraint_search_results.parquet"
-FIGURES_DIR = "figures"
+import matplotlib.pyplot as plt
+import polars as pl
+
+DATA_DIR = Path(__file__).parent.parent / "data"
+FIGURES_DIR = Path(__file__).parent.parent / "figures"
+PARQUET_PATH = DATA_DIR / "constraint_search_results.parquet"
 
 df = pl.read_parquet(PARQUET_PATH)
 
@@ -15,8 +18,8 @@ for combo_code in combo_codes:
     combo_label = combo_df["combo_label"][0]
 
     for metric, col, out_dir in [
-        ("Divergence", "pure_loss_mean", f"{FIGURES_DIR}/divergence"),
-        ("Augmented Loss", "aug_loss_mean", f"{FIGURES_DIR}/augmented"),
+        ("Divergence", "pure_loss_mean", FIGURES_DIR / "divergence"),
+        ("Augmented Loss", "aug_loss_mean", FIGURES_DIR / "augmented"),
     ]:
         fig, axes = plt.subplots(len(dims), len(loss_fns), figsize=(15, 12))
         fig.suptitle(f"{metric} — {combo_label}  [{combo_code}] for reduction from 5 to 2 components", fontsize=13)
@@ -34,6 +37,6 @@ for combo_code in combo_codes:
                 ax.set_ylabel("loss")
 
         plt.tight_layout()
-        filename = f"{out_dir}/constraint_search_{combo_code}.png"
+        filename = out_dir / f"constraint_search_{combo_code}.png"
         plt.savefig(filename, dpi=150)
         plt.close()

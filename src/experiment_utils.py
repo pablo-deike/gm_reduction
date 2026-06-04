@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from gmtorch._gaussian_mixture import GaussianMixture
-from gmtorch.training import TrainingConfig, TrainingHistory, run_training
+from training import TrainingConfig, TrainingHistory, run_training
 
 # ---------------------------------------------------------------------------
 # Display-name registries

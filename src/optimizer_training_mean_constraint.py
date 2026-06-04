@@ -1,15 +1,19 @@
-import matplotlib.pyplot as plt
+import pickle
+from pathlib import Path
 
 from gmtorch.divergences import cs_divergence, jr2_divergence, l2_divergence
 from gmtorch.optimizer import first_moment_match_hard, sum_to_one_hard, weights_positive_hard
-from gmtorch.training import TrainingConfig
-from experiment_utils import run_grid, plot_loss_grid, plot_all_constraints_grid
+from training import TrainingConfig
+from experiment_utils import run_grid
 
 K_TARGET = 5
 K_PRED = 2
 N_STEPS = 100
 DIMS = [1, 2, 3]
 LOSS_FNS = [l2_divergence, jr2_divergence, cs_divergence]
+
+TITLE = r"GM Reduction $K=5 \to K=2$: Hard Sum-to-One, Weight Positivity, and First-Moment Constraints"
+STEM = "reduction_hard_mean"
 
 
 def make_config(dim: int) -> TrainingConfig:
@@ -25,15 +29,10 @@ def make_config(dim: int) -> TrainingConfig:
 
 results = run_grid(DIMS, LOSS_FNS, make_config, k_target=K_TARGET, k_pred=K_PRED)
 
-plot_loss_grid(
-    results, DIMS, LOSS_FNS,
-    title=f"Training loss with hard mean constraint ({K_TARGET} to {K_PRED} components)",
-    output_path="loss_mean_constraint.png",
-)
-plot_all_constraints_grid(
-    results, DIMS, LOSS_FNS,
-    title_prefix="Hard mean constraint",
-    output_prefix="violation_mean_constraint",
-)
-
-plt.show()
+DATA_DIR = Path(__file__).parent.parent / "data"
+with open(DATA_DIR / f"{STEM}.pkl", "wb") as f:
+    pickle.dump(
+        {"results": results, "dims": DIMS, "loss_fns": LOSS_FNS, "title": TITLE, "stem": STEM},
+        f,
+    )
+print(f"Saved: {DATA_DIR / STEM}.pkl")
