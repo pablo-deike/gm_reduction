@@ -16,6 +16,7 @@ LOSS_FNS = [l2_divergence, jr2_divergence, cs_divergence]
 
 TITLE = r"GM Reduction $K=5 \to K=2$: Hard Sum-to-One, Soft Weight Positivity and Mean Matching"
 STEM = "reduction_soft_weight_mean"
+SUBDIR = "k5_to_k2/lagrangian"
 
 
 def make_config(dim: int) -> TrainingConfig:
@@ -31,7 +32,7 @@ def make_config(dim: int) -> TrainingConfig:
 
 results = run_grid(DIMS, LOSS_FNS, make_config, k_target=K_TARGET, k_pred=K_PRED)
 
-DATA_DIR = Path(__file__).parent.parent / "data"
+DATA_DIR = Path(__file__).parent.parent / "data" / SUBDIR
 with open(DATA_DIR / f"{STEM}.pkl", "wb") as f:
     pickle.dump(
         {"results": results, "dims": DIMS, "loss_fns": LOSS_FNS, "title": TITLE, "stem": STEM},

@@ -1,0 +1,12 @@
+{
+  "data": [
+    "k5_to_k2/lagrangian",
+    "k5_to_k2/augmented"
+  ],
+  "figures": [
+    "k5_to_k2/lagrangian",
+    "k5_to_k2/augmented",
+    "constraint_search/divergence",
+    "constraint_search/augmented_loss"
+  ]
+}
