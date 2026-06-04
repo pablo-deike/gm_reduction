@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 import cooper
 import torch
+from cooper.formulations import AugmentedLagrangian, Lagrangian  # type: ignore[attr-defined]
 
 from gmtorch._gaussian_mixture import GaussianMixture
 from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpec
@@ -74,6 +75,8 @@ class TrainingConfig:
     lr_dual: float = 1e-2
     max_iter: int = 10
     history_size: int = 10
+    use_augmented_lagrangian: bool = False
+    penalty_coefficient: float = 1.0
 
 
 def run_training(
@@ -92,8 +95,12 @@ def run_training(
     hard constraints store the sum of positive (violated) constraint values,
     soft constraints store the raw penalty value.
     """
+    formulation_type = AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
     cmp = GmOptimizer(
-        hard_constraints=config.hard_constraints, soft_constraints=config.soft_constraints
+        hard_constraints=config.hard_constraints,
+        soft_constraints=config.soft_constraints,
+        formulation_type=formulation_type,
+        penalty_init=config.penalty_coefficient,
     )
     # TODO: Why am I optimizing only weights and means? Variances can also be optimized, and would be important for some constraints (e.g. second-moment matching). Could add an option to include/exclude variances from optimization. Does the hard constraints change which parameters are optimized?
     primal_optimizer = torch.optim.Adam(
@@ -169,8 +176,12 @@ def run_training_without_roll(
     Each outer step performs multiple primal line-search iterations via LBFGS
     (updating weights/means) followed by a single dual step (updating multipliers).
     """
+    formulation_type = AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
     cmp = GmOptimizer(
-        hard_constraints=config.hard_constraints, soft_constraints=config.soft_constraints
+        hard_constraints=config.hard_constraints,
+        soft_constraints=config.soft_constraints,
+        formulation_type=formulation_type,
+        penalty_init=config.penalty_coefficient,
     )
     primal_optimizer = torch.optim.LBFGS(
         [prediction_gm.weights, prediction_gm.means, prediction_gm.covariances],
