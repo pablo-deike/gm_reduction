@@ -23,7 +23,7 @@ class TrainingHistory:
         Total loss including soft-constraint penalties at each step.
     constraint_violations
         Per-step violation magnitude for each named constraint.
-        Hard constraints: L2 norm of the raw violation vector.
+        Hard constraints: sum of positive (violated) constraint values.
         Soft constraints: raw penalty value.
     """
 
@@ -40,7 +40,7 @@ def _record_violations(
     violations: dict[str, list[float]],
 ) -> None:
     for name, spec in hard_specs.items():
-        violations[name].append(spec.fn(prediction_gm, target_gm).norm().item())
+        violations[name].append(spec.fn(prediction_gm, target_gm).clamp(min=0).sum().item())
     for name, spec in soft_specs.items():
         violations[name].append(spec.fn(prediction_gm, target_gm).item())
 
@@ -89,8 +89,8 @@ def run_training(
     penalty terms to the primal loss.
 
     Constraint violation magnitudes are recorded automatically at every step:
-    hard constraints store the L2 norm of the violation vector, soft constraints
-    store the raw penalty value.
+    hard constraints store the sum of positive (violated) constraint values,
+    soft constraints store the raw penalty value.
     """
     cmp = GmOptimizer(
         hard_constraints=config.hard_constraints, soft_constraints=config.soft_constraints

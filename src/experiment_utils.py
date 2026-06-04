@@ -20,7 +20,7 @@ _LOSS_FN_DISPLAY_NAMES: dict[str, str] = {
 }
 
 # Default y-axis labels for constraint violation plots.
-# Hard constraints store the L2 norm of the violation vector;
+# Hard constraints store the sum of positive (violated) constraint values;
 # soft constraints store the raw penalty value.
 _CONSTRAINT_YLABEL_DEFAULTS: dict[str, str] = {
     "sum_one": "Weight-sum deviation",
@@ -131,7 +131,7 @@ def plot_constraint_violation_grid(
 ) -> None:
     """Plot a single constraint's violation over training steps in a (dims x loss_fns) grid.
 
-    For hard constraints the value is the L2 norm of the violation vector.
+    For hard constraints the value is the sum of positive (violated) constraint values.
     For soft constraints it is the raw penalty value.
     """
     fig, axes = plt.subplots(
