@@ -1,0 +1,85 @@
+"""Integration tests for optimizer training convergence."""
+
+import torch
+
+from gmtorch.divergences import l2_divergence
+from gmtorch.optimizer import (
+    first_moment_match_soft,
+    sum_to_one_hard,
+    sum_to_one_soft,
+    weights_positive_hard,
+    weights_positive_soft,
+)
+from gmtorch.training import TrainingConfig, run_training
+from tests.utils import make_diagonal_gmm
+
+NEAR_ZERO_THRESHOLD = 1e-3
+IDENTICAL_L2_THRESHOLD = 1e-6
+ZERO_STAY_THRESHOLD = 1e-5
+
+
+def test_same_k_different_starts_converges_to_zero() -> None:
+    """With matching component count, training should drive l2 loss close to zero."""
+    torch.manual_seed(42)
+    target_gm = make_diagonal_gmm(
+        weights=[0.4, 0.6], means=[[-1.0], [1.0]], variances=[[0.5], [0.5]]
+    )
+    prediction_gm = make_diagonal_gmm(
+        weights=[0.6, 0.4], means=[[0.0], [0.5]], variances=[[0.5], [0.5]]
+    )
+    soft = {"sum_one": sum_to_one_soft(weight=1.0), "positive": weights_positive_soft(weight=1.0)}
+
+    history = run_training(
+        prediction_gm,
+        target_gm,
+        l2_divergence,
+        TrainingConfig(soft_constraints=soft, n_steps=500, lr_primal=1e-2),
+    )
+
+    assert history.divergence[-1] < history.divergence[0], "loss did not decrease"
+    assert history.divergence[-1] < NEAR_ZERO_THRESHOLD, (
+        f"final loss {history.divergence[-1]:.2e} did not reach near zero"
+    )
+
+
+def test_same_k_different_starts_converges_to_zero_hard_constraints() -> None:
+    """With matching component count, training should drive l2 loss close to zero."""
+    torch.manual_seed(42)
+    target_gm = make_diagonal_gmm(
+        weights=[0.4, 0.6], means=[[-1.0], [1.0]], variances=[[0.5], [0.5]]
+    )
+    prediction_gm = make_diagonal_gmm(
+        weights=[0.6, 0.4], means=[[0.0], [0.5]], variances=[[0.5], [0.5]]
+    )
+    hard = {"sum_one": sum_to_one_hard(), "positive": weights_positive_hard(k=2)}
+    soft = {"first_moment": first_moment_match_soft(weight=1.0)}
+
+    history = run_training(
+        prediction_gm,
+        target_gm,
+        l2_divergence,
+        TrainingConfig(
+            hard_constraints=hard, soft_constraints=soft, n_steps=300, lr_primal=1e-2, lr_dual=1e-3
+        ),
+    )
+
+    assert history.divergence[-1] < history.divergence[0], "loss did not decrease"
+    assert history.divergence[-1] < NEAR_ZERO_THRESHOLD, (
+        f"final loss {history.divergence[-1]:.2e} did not reach near zero"
+    )
+
+
+def test_identical_gmms_loss_is_zero() -> None:
+    """When prediction and target are identical, l2 divergence stays zero throughout training."""
+    gmm_a = make_diagonal_gmm(weights=[0.4, 0.6], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]])
+    gmm_b = make_diagonal_gmm(weights=[0.4, 0.6], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]])
+
+    assert l2_divergence(gmm_a, gmm_b).item() < IDENTICAL_L2_THRESHOLD, (
+        "l2 divergence between identical GMMs should be zero"
+    )
+
+    history = run_training(gmm_a, gmm_b, l2_divergence, TrainingConfig(n_steps=100))
+
+    assert all(h < ZERO_STAY_THRESHOLD for h in history.divergence), (
+        f"loss left zero during training; max={max(history.divergence):.2e}"
+    )
