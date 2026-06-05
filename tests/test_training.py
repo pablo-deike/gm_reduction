@@ -10,8 +10,8 @@ from gmtorch.optimizer import (
     weights_positive_hard,
     weights_positive_soft,
 )
-from gmtorch.training import TrainingConfig, run_training
-from tests.utils import make_diagonal_gmm
+from training import TrainingConfig, run_training
+from utils import make_diagonal_gmm
 
 NEAR_ZERO_THRESHOLD = 1e-3
 IDENTICAL_L2_THRESHOLD = 1e-6
