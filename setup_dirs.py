@@ -6,10 +6,11 @@ from pathlib import Path
 root = Path(__file__).parent
 manifest = json.loads((root / "dirs.json").read_text())
 
-for subdir in manifest.get("data", []):
+for subdir in manifest["experiments"].values():
     (root / "data" / subdir).mkdir(parents=True, exist_ok=True)
-    print(f"  data/{subdir}/")
+    (root / "figures" / subdir).mkdir(parents=True, exist_ok=True)
+    print(f"  data/{subdir}/  figures/{subdir}/")
 
-for subdir in manifest.get("figures", []):
+for subdir in manifest.get("figures_extra", []):
     (root / "figures" / subdir).mkdir(parents=True, exist_ok=True)
     print(f"  figures/{subdir}/")

@@ -1,11 +1,9 @@
 {
-  "data": [
-    "k5_to_k2/lagrangian",
-    "k5_to_k2/augmented"
-  ],
-  "figures": [
-    "k5_to_k2/lagrangian",
-    "k5_to_k2/augmented",
+  "experiments": {
+    "k5_to_k2_lagrangian": "k5_to_k2/lagrangian",
+    "k5_to_k2_augmented":  "k5_to_k2/augmented_lagrangian"
+  },
+  "figures_extra": [
     "constraint_search/divergence",
     "constraint_search/augmented_loss"
   ]

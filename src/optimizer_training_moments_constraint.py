@@ -1,5 +1,8 @@
+import json
 import pickle
 from pathlib import Path
+
+_dirs = json.loads((Path(__file__).parent.parent / "dirs.json").read_text())
 
 from gmtorch.divergences import cs_divergence, jr2_divergence, l2_divergence
 from gmtorch.optimizer import (
@@ -19,7 +22,7 @@ LOSS_FNS = [l2_divergence, jr2_divergence, cs_divergence]
 
 TITLE = r"GM Reduction $K=5 \to K=2$: Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints"
 STEM = "reduction_hard_moments"
-SUBDIR = "k5_to_k2/lagrangian"
+SUBDIR = _dirs["experiments"]["k5_to_k2_lagrangian"]
 
 
 def make_config(dim: int) -> TrainingConfig:

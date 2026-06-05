@@ -110,7 +110,7 @@ def plot_loss_grid(
             ax = axes[row, col]
             history = results[(dim, loss_fn.__name__)]
             ax.plot(history.divergence, label="Divergence")
-            ax.plot(history.augmented_loss, label="Augmented objective", linestyle="--")
+            # ax.plot(history.augmented_loss, label="Augmented objective", linestyle="--")
             ax.legend(fontsize=8)
             ax.set_title(f"{_loss_fn_label(loss_fn)}, $d={dim}$")
             ax.set_xlabel("Training step")

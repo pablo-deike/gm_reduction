@@ -102,7 +102,6 @@ def run_training(
         formulation_type=formulation_type,
         penalty_init=config.penalty_coefficient,
     )
-    # TODO: Why am I optimizing only weights and means? Variances can also be optimized, and would be important for some constraints (e.g. second-moment matching). Could add an option to include/exclude variances from optimization. Does the hard constraints change which parameters are optimized?
     primal_optimizer = torch.optim.Adam(
         [prediction_gm.weights, prediction_gm.means, prediction_gm.lower_cholesky_raw], lr=config.lr_primal
     )
