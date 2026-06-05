@@ -1,93 +1,66 @@
-# gm_reduction
+# GM Reduction
 
+Compress a Gaussian Mixture (GM) of K components into a smaller one of K' < K components by minimising a divergence, optionally subject to moment-matching and weight constraints.
 
+## Prerequisites
 
-## Getting started
+- Python ≥ 3.10
+- [uv](https://docs.astral.sh/uv/)
+- The `gmtorch` package checked out as a sibling directory at `../gmtorch/`
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## Setup
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+```bash
+# Install dependencies (including local gmtorch)
+uv sync
 
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-git remote add origin https://gitlab.kit.edu/dm0180/gm_reduction.git
-git branch -M main
-git push -uf origin main
+# Create the data/ and figures/ output subdirectories
+python setup_dirs.py
 ```
 
-## Integrate with your tools
+## Running experiments
 
-* [Set up project integrations](https://gitlab.kit.edu/dm0180/gm_reduction/-/settings/integrations)
+All scripts live in `src/` and can be run directly with uv
 
-## Collaborate with your team
+### Individual training experiments
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+Each script runs a grid of training configurations and saves results to `data/`:
 
-## Test and Deploy
+| Script | Description |
+|--------|-------------|
+| `optimizer_training_weights_constraints.py` | Hard weight constraints (sum-to-one, positivity), soft mean matching |
+| `optimizer_training_moments_constraint.py` | Hard/soft moment constraints |
+| `optimizer_training_mean_constraint.py` | Mean-matching constraints |
+| `optimizer_training_augmented_weights_constraints.py` | Augmented Lagrangian formulation |
+| `optimizer_training_l2_regularization.py` | L2 regularisation on weights |
+| `optimizer_training_l2_second_moment_regularization.py` | L2 regularisation on second moments |
+| `optimizer_training_constraint_search.py` | Exhaustive search over all hard/soft constraint combinations |
 
-Use the built-in continuous integration in GitLab.
+Run any of them directly:
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+```bash
+uv run python optimizer_training_weights_constraints.py
+```
 
-***
+Results are saved as `.pkl` files under `data/k5_to_k2/` (or `data/constraint_search_results.parquet` for the constraint search).
 
-# Editing this README
+### Plotting results
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+After running experiments, generate all figures from saved results:
 
-## Suggestions for a good README
+```bash
+uv run python plot_training_results.py          # plots all .pkl experiment results
+uv run python plot_constraint_search_results.py  # plots constraint search parquet
+```
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+Figures are saved to the mirrored `figures/` tree.
 
-## Name
-Choose a self-explaining name for your project.
+## Running tests
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+```bash
+uv run pytest
+```
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+## Adding a new experiment subdirectory
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+Edit `dirs.json` to add entries under `"data"` and/or `"figures"`, then re-run `python setup_dirs.py`.
