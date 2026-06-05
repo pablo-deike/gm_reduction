@@ -5,6 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project overview
 
 Research code for **Gaussian Mixture (GM) reduction** — compressing a large GM into a smaller one by minimising a divergence, optionally subject to moment-matching constraints. This is a master's thesis project at KIT.
+It defines different training loops for reducing the number of components in an objective GM, and measuring the effect of this reduction via different divergences.
+Each script defines a different experiment where we sweep over different dimensions and divergences, and use different constraints on each of the scripts.
+The main goal is to understand the effect of constraints and obtain the best possible reduction results.
+The measure of the correctness of results can be done in terms of divergence, information theoretic measure, and conservation of central moments.
 
 The project depends on a local sibling package `gmtorch` (at `../gmtorch/`) which provides the `GaussianMixture` class, divergence functions, and the `GmOptimizer` / constraint specs. The package is installed as an editable dependency via `uv`.
 
