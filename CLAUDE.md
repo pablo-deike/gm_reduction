@@ -2,6 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Maintenance
+
+Whenever the architecture changes — new experiment scripts, new modules, changes to the training loop interface, new constraint types, or changes to the data/figures layout — update this file to reflect the new state before finishing the task.
+
 ## Project overview
 
 Research code for **Gaussian Mixture (GM) reduction** — compressing a large GM into a smaller one by minimising a divergence, optionally subject to moment-matching constraints. This is a master's thesis project at KIT.
@@ -43,7 +47,25 @@ Scripts in `src/` use bare imports (`from training import ...`, `from experiment
 
 **`src/experiment_utils.py`** — shared helpers used by all experiment scripts: `run_grid` sweeps over `(dim, loss_fn)` pairs with multiple random initialisations and averages `TrainingHistory`; `plot_loss_grid` and `plot_all_constraints_grid` generate the standard figures.
 
-**`src/optimizer_training_*.py`** — individual experiment scripts. Each defines a `make_config(dim)` factory, runs `run_grid`, pickles results to `data/<subdir>/`, and follows a naming convention (`STEM`, `SUBDIR`, `TITLE`).
+**`src/optimizer_training_*.py`** — individual experiment scripts. All reduce K=5→K=2 over `DIMS=[1,2,3]` and `LOSS_FNS=[l2, jr2, cs]`. Six scripts share a fixed template; one (`constraint_search`) is structurally different.
+
+**Shared template** (six scripts):
+1. Load `dirs.json` to resolve `SUBDIR`.
+2. Declare top-level constants: `K_TARGET=5`, `K_PRED=2`, `N_STEPS`, `DIMS`, `LOSS_FNS`, `TITLE`, `STEM`, `SUBDIR`.
+3. Define `make_config(dim) -> TrainingConfig` — the only thing that varies between scripts.
+4. Call `run_grid(DIMS, LOSS_FNS, make_config, k_target=K_TARGET, k_pred=K_PRED)`.
+5. Pickle `{"results", "dims", "loss_fns", "title", "stem"}` to `data/<SUBDIR>/<STEM>.pkl`.
+
+| Script suffix | STEM | SUBDIR key | N_STEPS | Constraint mix |
+|---|---|---|---|---|
+| `weights_constraints` | `reduction_hard_weight_soft_mean` | `k5_to_k2_lagrangian` | 50 | Hard sum+weights; soft mean |
+| `augmented_weights_constraints` | `reduction_augmented_hard_weight_soft_moments` | `k5_to_k2_augmented` | 50 | Hard sum+weights; soft mean+cov; **augmented Lagrangian** |
+| `l2_regularization` | `reduction_soft_weight_mean` | `k5_to_k2_lagrangian` | 1000 | Hard sum; soft weights+mean |
+| `l2_second_moment_regularization` | `reduction_hard_weight_soft_moments` | `k5_to_k2_lagrangian` | 100 | Hard sum+weights; soft mean+cov |
+| `mean_constraint` | `reduction_hard_mean` | `k5_to_k2_lagrangian` | 100 | Hard sum+weights+mean |
+| `moments_constraint` | `reduction_hard_moments` | `k5_to_k2_lagrangian` | 100 | Hard sum+weights+mean+cov |
+
+**`optimizer_training_constraint_search.py`** — structurally different. Iterates all 16 combinations of hard/soft for (sum, weights, mean, cov); runs `run_training` directly (not `run_grid`); saves per-combination figures and a single `data/constraint_search_results.parquet` (columns: `combo_code`, `combo_label`, `dim`, `loss_fn`, `step`, `pure_loss_mean`, `aug_loss_mean`). No `STEM`/`SUBDIR` constants.
 
 **`src/plot_training_results.py`** — standalone script that loads every `.pkl` under `data/` and regenerates all figures into the mirrored `figures/` tree.
 
