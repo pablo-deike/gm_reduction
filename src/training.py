@@ -26,11 +26,34 @@ class TrainingHistory:
         Per-step violation magnitude for each named constraint.
         Hard constraints: sum of positive (violated) constraint values.
         Soft constraints: raw penalty value.
+    all_final_params
+        Final prediction GM parameters from every random initialisation,
+        each stored as ``{"n_components", "dim", "weights", "means",
+        "covariances"}`` with values as nested Python lists so the
+        history pickles cleanly.  One entry per run; concatenated across
+        runs by ``average_histories``.
+    target_params
+        Target GM parameters in the same format, set by ``run_grid``
+        after aggregation so it is available alongside
+        ``all_final_params`` for moment comparisons.
     """
 
     divergence: list[float]
     augmented_loss: list[float]
     constraint_violations: dict[str, list[float]] = field(default_factory=dict)
+    all_final_params: list[dict] = field(default_factory=list)
+    target_params: dict | None = None
+
+
+def extract_gm_params(gm: GaussianMixture) -> dict:
+    """Return GM parameters as a plain-Python dict that pickles cleanly."""
+    return {
+        "n_components": gm.n_components,
+        "dim": gm.dim,
+        "weights": gm.weights.detach().tolist(),
+        "means": gm.means.detach().tolist(),
+        "covariances": gm.covariances.detach().tolist(),
+    }
 
 
 def _record_violations(
@@ -157,6 +180,7 @@ def run_training(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
         constraint_violations=constraint_history,
+        all_final_params=[extract_gm_params(prediction_gm)],
     )
 
 
@@ -254,4 +278,5 @@ def run_training_without_roll(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
         constraint_violations=constraint_history,
+        all_final_params=[extract_gm_params(prediction_gm)],
     )

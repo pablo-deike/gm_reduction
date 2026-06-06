@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from gmtorch._gaussian_mixture import GaussianMixture
-from training import TrainingConfig, TrainingHistory, run_training
+from training import TrainingConfig, TrainingHistory, extract_gm_params, run_training
 
 # ---------------------------------------------------------------------------
 # Display-name registries
@@ -40,7 +40,12 @@ def _loss_fn_label(loss_fn: Callable) -> str:
 
 
 def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
-    """Average per-step metrics across multiple training runs."""
+    """Average per-step metrics across multiple training runs.
+
+    Scalar histories (divergence, loss, violations) are averaged element-wise.
+    ``all_final_params`` is collected as-is from every run so no information
+    is lost — callers get one param dict per initialisation.
+    """
     names = list(runs[0].constraint_violations)
     return TrainingHistory(
         divergence=np.mean([r.divergence for r in runs], axis=0).tolist(),
@@ -49,6 +54,7 @@ def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
             name: np.mean([r.constraint_violations[name] for r in runs], axis=0).tolist()
             for name in names
         },
+        all_final_params=[p for r in runs for p in r.all_final_params],
     )
 
 
@@ -72,6 +78,7 @@ def run_grid(
     results: dict[tuple[int, str], TrainingHistory] = {}
     for dim in dims:
         target_gm = GaussianMixture.random(n_components=k_target, dim=dim, seed=seed)
+        target_params = extract_gm_params(target_gm)
         for loss_fn in loss_fns:
             print(f"  dim={dim}, loss={loss_fn.__name__}")
             runs = [
@@ -83,7 +90,9 @@ def run_grid(
                 )
                 for _ in range(n_inits)
             ]
-            results[(dim, loss_fn.__name__)] = average_histories(runs)
+            history = average_histories(runs)
+            history.target_params = target_params
+            results[(dim, loss_fn.__name__)] = history
     return results
 
 
