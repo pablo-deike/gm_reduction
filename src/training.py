@@ -14,35 +14,26 @@ from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpe
 
 @dataclass
 class TrainingHistory:
-    """Per-step metrics collected during a training run.
+    """Parameter snapshots collected during a training run.
 
     Attributes
     ----------
-    divergence
-        Bare divergence at each step (no constraint penalties).
-    augmented_loss
-        Total loss including soft-constraint penalties at each step.
-    constraint_violations
-        Per-step violation magnitude for each named constraint.
-        Hard constraints: sum of positive (violated) constraint values.
-        Soft constraints: raw penalty value.
-    all_final_params
-        Final prediction GM parameters from every random initialisation,
-        each stored as ``{"n_components", "dim", "weights", "means",
-        "covariances"}`` with values as nested Python lists so the
-        history pickles cleanly.  One entry per run; concatenated across
-        runs by ``average_histories``.
+    all_param_histories
+        Per-step GM parameter snapshots from every random initialisation.
+        Shape: ``[n_runs][n_steps]``, each entry a dict with keys
+        ``"n_components"``, ``"dim"``, ``"weights"``, ``"means"``,
+        ``"covariances"`` as nested Python lists so the history pickles
+        cleanly.  Collected (not averaged) across runs by
+        ``average_histories``.
     target_params
         Target GM parameters in the same format, set by ``run_grid``
-        after aggregation so it is available alongside
-        ``all_final_params`` for moment comparisons.
+        so it is available alongside ``all_param_histories``.
     """
 
-    divergence: list[float]
-    augmented_loss: list[float]
-    constraint_violations: dict[str, list[float]] = field(default_factory=dict)
-    all_final_params: list[dict] = field(default_factory=list)
+    all_param_histories: list[list[dict]] = field(default_factory=list)
     target_params: dict | None = None
+    hard_constraint_names: list[str] = field(default_factory=list)
+    soft_constraint_names: list[str] = field(default_factory=list)
 
 
 def extract_gm_params(gm: GaussianMixture) -> dict:
@@ -54,19 +45,6 @@ def extract_gm_params(gm: GaussianMixture) -> dict:
         "means": gm.means.detach().tolist(),
         "covariances": gm.covariances.detach().tolist(),
     }
-
-
-def _record_violations(
-    prediction_gm: GaussianMixture,
-    target_gm: GaussianMixture,
-    hard_specs: dict[str, HardConstraintSpec],
-    soft_specs: dict[str, SoftConstraintSpec],
-    violations: dict[str, list[float]],
-) -> None:
-    for name, spec in hard_specs.items():
-        violations[name].append(spec.fn(prediction_gm, target_gm).clamp(min=0).sum().item())
-    for name, spec in soft_specs.items():
-        violations[name].append(spec.fn(prediction_gm, target_gm).item())
 
 
 @dataclass
@@ -110,13 +88,10 @@ def run_training(
 ) -> TrainingHistory:
     """Run gradient-descent training to minimise ``loss_fn(prediction_gm, target_gm)``.
 
-    Optimises the weights and means of ``prediction_gm`` in-place. Hard constraints
-    are enforced via Cooper Lagrange multipliers; soft constraints are added as
+    Optimises the parameters of ``prediction_gm`` in-place and records a
+    snapshot of the GM parameters after every step.  Hard constraints are
+    enforced via Cooper Lagrange multipliers; soft constraints are added as
     penalty terms to the primal loss.
-
-    Constraint violation magnitudes are recorded automatically at every step:
-    hard constraints store the sum of positive (violated) constraint values,
-    soft constraints store the raw penalty value.
     """
     formulation_type = AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
     cmp = GmOptimizer(
@@ -128,12 +103,7 @@ def run_training(
     primal_optimizer = torch.optim.Adam(
         [prediction_gm.weights, prediction_gm.means, prediction_gm.lower_cholesky_raw], lr=config.lr_primal
     )
-    divergence_history: list[float] = []
-    augmented_loss_history: list[float] = []
-    constraint_history: dict[str, list[float]] = {
-        **{name: [] for name in config.hard_constraints},
-        **{name: [] for name in config.soft_constraints},
-    }
+    step_snapshots: list[dict] = []
 
     if config.hard_constraints:
         dual_optimizer = torch.optim.Adam(cmp.dual_parameters(), lr=config.lr_dual, maximize=True)
@@ -142,23 +112,15 @@ def run_training(
         )
         for _ in range(config.n_steps):
             constrained_optimizer.zero_grad()
-            roll_out = constrained_optimizer.roll(
+            constrained_optimizer.roll(
                 compute_cmp_state_kwargs={
                     "inputs": prediction_gm,
                     "targets": target_gm,
                     "loss_fn": loss_fn,
                 }
             )
-            loss = roll_out.cmp_state.loss
-            assert loss is not None
-            augmented_loss_history.append(loss.item())
             with torch.no_grad():
-                divergence_history.append(loss_fn(prediction_gm, target_gm).item())
-                _record_violations(
-                    prediction_gm, target_gm,
-                    config.hard_constraints, config.soft_constraints,
-                    constraint_history,
-                )
+                step_snapshots.append(extract_gm_params(prediction_gm))
     else:
         for _ in range(config.n_steps):
             primal_optimizer.zero_grad()
@@ -167,20 +129,13 @@ def run_training(
             assert loss is not None
             loss.backward()  # type: ignore[no-untyped-call]
             primal_optimizer.step()
-            augmented_loss_history.append(loss.item())
             with torch.no_grad():
-                divergence_history.append(loss_fn(prediction_gm, target_gm).item())
-                _record_violations(
-                    prediction_gm, target_gm,
-                    config.hard_constraints, config.soft_constraints,
-                    constraint_history,
-                )
+                step_snapshots.append(extract_gm_params(prediction_gm))
 
     return TrainingHistory(
-        divergence=divergence_history,
-        augmented_loss=augmented_loss_history,
-        constraint_violations=constraint_history,
-        all_final_params=[extract_gm_params(prediction_gm)],
+        all_param_histories=[step_snapshots],
+        hard_constraint_names=list(config.hard_constraints),
+        soft_constraint_names=list(config.soft_constraints),
     )
 
 
@@ -192,8 +147,9 @@ def run_training_without_roll(
 ) -> TrainingHistory:
     """Run LBFGS training to minimise ``loss_fn(prediction_gm, target_gm)``.
 
-    Optimises the weights and means of ``prediction_gm`` in-place. Hard constraints
-    are enforced via Cooper Lagrange multipliers; soft constraints are added as
+    Optimises the parameters of ``prediction_gm`` in-place and records a
+    snapshot of the GM parameters after every step.  Hard constraints are
+    enforced via Cooper Lagrange multipliers; soft constraints are added as
     penalty terms to the primal loss.
 
     Each outer step performs multiple primal line-search iterations via LBFGS
@@ -213,12 +169,7 @@ def run_training_without_roll(
         history_size=config.history_size,
         line_search_fn=None,
     )
-    divergence_history: list[float] = []
-    augmented_loss_history: list[float] = []
-    constraint_history: dict[str, list[float]] = {
-        **{name: [] for name in config.hard_constraints},
-        **{name: [] for name in config.soft_constraints},
-    }
+    step_snapshots: list[dict] = []
 
     def closure() -> torch.Tensor:
         primal_optimizer.zero_grad()
@@ -248,15 +199,8 @@ def run_training_without_roll(
             dual_lagrangian.backward()
             constrained_optimizer.dual_step()
 
-            assert cmp_state.loss is not None
-            augmented_loss_history.append(cmp_state.loss.item())
             with torch.no_grad():
-                divergence_history.append(loss_fn(prediction_gm, target_gm).item())
-                _record_violations(
-                    prediction_gm, target_gm,
-                    config.hard_constraints, config.soft_constraints,
-                    constraint_history,
-                )
+                step_snapshots.append(extract_gm_params(prediction_gm))
     else:
         for _ in range(config.n_steps):
             primal_optimizer.zero_grad()
@@ -265,18 +209,11 @@ def run_training_without_roll(
             assert loss is not None
             loss.backward()  # type: ignore[no-untyped-call]
             primal_optimizer.step(closure)
-            augmented_loss_history.append(loss.item())
             with torch.no_grad():
-                divergence_history.append(loss_fn(prediction_gm, target_gm).item())
-                _record_violations(
-                    prediction_gm, target_gm,
-                    config.hard_constraints, config.soft_constraints,
-                    constraint_history,
-                )
+                step_snapshots.append(extract_gm_params(prediction_gm))
 
     return TrainingHistory(
-        divergence=divergence_history,
-        augmented_loss=augmented_loss_history,
-        constraint_violations=constraint_history,
-        all_final_params=[extract_gm_params(prediction_gm)],
+        all_param_histories=[step_snapshots],
+        hard_constraint_names=list(config.hard_constraints),
+        soft_constraint_names=list(config.soft_constraints),
     )
