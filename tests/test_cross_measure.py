@@ -25,7 +25,7 @@ import torch
 from gmtorch import GaussianMixture
 from gmtorch.divergences import cs_divergence, jr2_divergence, l2_divergence
 from gmtorch.optimizer import first_moment_match_soft, second_moment_match_soft, sum_to_one_hard, weights_positive_hard
-from training import TrainingConfig, run_training
+from src.training import TrainingConfig, run_training
 
 MEASURES = {"l2": l2_divergence, "cs": cs_divergence, "jr2": jr2_divergence}
 

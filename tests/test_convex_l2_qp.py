@@ -37,7 +37,7 @@ from gmtorch.divergences import (
     l2_divergence,
 )
 from gmtorch.optimizer import sum_to_one_hard, weights_positive_hard
-from training import TrainingConfig, run_training
+from src.training import TrainingConfig, run_training
 
 # --- tolerances / budget (tuned so the primal-dual run reaches the QP optimum) ---
 N_STEPS = 3000

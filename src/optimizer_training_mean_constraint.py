@@ -6,8 +6,8 @@ _dirs = json.loads((Path(__file__).parent.parent / "dirs.json").read_text())
 
 from gmtorch.divergences import cs_divergence, jr2_divergence, l2_divergence
 from gmtorch.optimizer import first_moment_match_hard, sum_to_one_hard, weights_positive_hard
-from training import TrainingConfig
-from experiment_utils import run_grid
+from src.training import TrainingConfig
+from src.experiment_utils import run_grid
 
 K_TARGET = 5
 K_PRED = 2

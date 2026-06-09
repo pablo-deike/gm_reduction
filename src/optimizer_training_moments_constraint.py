@@ -11,8 +11,8 @@ from gmtorch.optimizer import (
     sum_to_one_hard,
     weights_positive_hard,
 )
-from training import TrainingConfig
-from experiment_utils import run_grid
+from src.training import TrainingConfig
+from src.experiment_utils import run_grid
 
 K_TARGET = 5
 K_PRED = 2

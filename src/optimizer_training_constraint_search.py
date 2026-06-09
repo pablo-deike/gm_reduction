@@ -17,7 +17,7 @@ from gmtorch.optimizer import (
     second_moment_match_hard,
     second_moment_match_soft,
 )
-from training import TrainingConfig, run_training
+from src.training import TrainingConfig, run_training
 
 K_TARGET = 5
 K_PRED = 2

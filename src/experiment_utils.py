@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from gmtorch._gaussian_mixture import GaussianMixture
-from training import TrainingConfig, TrainingHistory, extract_gm_params, run_training
+from src.training import TrainingConfig, TrainingHistory, extract_gm_params, run_training
 
 # ---------------------------------------------------------------------------
 # Display-name registries
@@ -111,7 +111,7 @@ def plot_loss_grid(
     """Plot divergence and augmented loss curves in a (dims x loss_fns) grid."""
     fig, axes = plt.subplots(
         len(dims), len(loss_fns),
-        figsize=(5 * len(loss_fns), 4 * len(dims)),
+        figsize=(max(5 * len(loss_fns), 8), 4 * len(dims)),
         squeeze=False,
     )
     for row, dim in enumerate(dims):
@@ -124,9 +124,9 @@ def plot_loss_grid(
             ax.set_title(f"{_loss_fn_label(loss_fn)}, $d={dim}$")
             ax.set_xlabel("Training step")
             ax.set_ylabel("Loss")
-    fig.suptitle(title)
+    fig.suptitle(title, fontsize=13, wrap=True)
     fig.tight_layout()
-    fig.savefig(output_path, dpi=150)
+    fig.savefig(output_path, dpi=300, bbox_inches="tight", pad_inches=0.2)
 
 
 def plot_constraint_violation_grid(
@@ -145,7 +145,7 @@ def plot_constraint_violation_grid(
     """
     fig, axes = plt.subplots(
         len(dims), len(loss_fns),
-        figsize=(5 * len(loss_fns), 4 * len(dims)),
+        figsize=(max(5 * len(loss_fns), 8), 4 * len(dims)),
         squeeze=False,
     )
     for row, dim in enumerate(dims):
@@ -158,9 +158,9 @@ def plot_constraint_violation_grid(
             ax.set_title(f"{_loss_fn_label(loss_fn)}, $d={dim}$")
             ax.set_xlabel("Training step")
             ax.set_ylabel(ylabel)
-    fig.suptitle(title)
+    fig.suptitle(title, fontsize=13, wrap=True)
     fig.tight_layout()
-    fig.savefig(output_path, dpi=150)
+    fig.savefig(output_path, dpi=300, bbox_inches="tight", pad_inches=0.2)
 
 
 def plot_all_constraints_grid(
