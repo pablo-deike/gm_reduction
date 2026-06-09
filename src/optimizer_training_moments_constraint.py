@@ -34,6 +34,7 @@ def make_config(dim: int) -> TrainingConfig:
             "second_moment": second_moment_match_hard(dim),
         },
         n_steps=N_STEPS,
+        use_augmented_lagrangian=True,
     )
 
 
