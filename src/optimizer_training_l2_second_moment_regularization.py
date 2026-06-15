@@ -12,7 +12,7 @@ from gmtorch.optimizer import (
     weights_positive_hard,
 )
 from src.training import TrainingConfig
-from src.experiment_utils import run_grid
+from src.experiment_utils import constraint_kinds_from_config, run_grid
 
 K_TARGET = 5
 K_PRED = 2
@@ -44,7 +44,7 @@ results = run_grid(DIMS, LOSS_FNS, make_config, k_target=K_TARGET, k_pred=K_PRED
 DATA_DIR = Path(__file__).parent.parent / "data" / SUBDIR
 with open(DATA_DIR / f"{STEM}.pkl", "wb") as f:
     pickle.dump(
-        {"results": results, "dims": DIMS, "loss_fns": LOSS_FNS, "title": TITLE, "stem": STEM},
+        {"results": results, "dims": DIMS, "loss_fns": LOSS_FNS, "title": TITLE, "stem": STEM, "constraint_kinds": constraint_kinds_from_config(make_config(DIMS[0]))},
         f,
     )
 print(f"Saved: {DATA_DIR / STEM}.pkl")

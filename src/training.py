@@ -11,6 +11,8 @@ from cooper.formulations import AugmentedLagrangian, Lagrangian  # type: ignore[
 from gmtorch._gaussian_mixture import GaussianMixture
 from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpec
 
+SIGMA = 1e-4
+
 
 @dataclass
 class TrainingHistory:
@@ -125,8 +127,11 @@ def run_training(
         formulation_type=formulation_type,
         penalty_init=config.penalty_coefficient,
     )
+    lower_cholesky_raw = (
+        torch.linalg.cholesky(prediction_gm.covariances) + SIGMA * torch.eye(prediction_gm.dim)
+    ).detach().requires_grad_(True) # [n_components, dim, dim]
     primal_optimizer = torch.optim.Adam(
-        [prediction_gm.weights, prediction_gm.means, prediction_gm.lower_cholesky_raw], lr=config.lr_primal
+        [prediction_gm.weights, prediction_gm.means, lower_cholesky_raw], lr=config.lr_primal
     )
     divergence_history: list[float] = []
     augmented_loss_history: list[float] = []
@@ -176,6 +181,8 @@ def run_training(
                     constraint_history,
                 )
 
+    with torch.no_grad():
+        prediction_gm.covariances.copy_(lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
@@ -206,8 +213,11 @@ def run_training_without_roll(
         formulation_type=formulation_type,
         penalty_init=config.penalty_coefficient,
     )
+    lower_cholesky_raw = (
+        torch.linalg.cholesky(prediction_gm.covariances) + SIGMA * torch.eye(prediction_gm.dim)
+    ).detach().requires_grad_(True)
     primal_optimizer = torch.optim.LBFGS(
-        [prediction_gm.weights, prediction_gm.means, prediction_gm.covariances],
+        [prediction_gm.weights, prediction_gm.means, lower_cholesky_raw],
         lr=config.lr_primal,
         max_iter=config.max_iter,
         history_size=config.history_size,
@@ -274,6 +284,7 @@ def run_training_without_roll(
                     constraint_history,
                 )
 
+    prediction_gm.covariances.copy_(lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,

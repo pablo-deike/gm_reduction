@@ -33,28 +33,28 @@ uv run pytest
 uv run pytest tests/test_training.py::test_same_k_different_starts_converges_to_zero
 
 # Run an experiment script (scripts import from src/ directly, not as a package)
-cd src && uv run python optimizer_training_weights_constraints.py
+uv run python src/optimizer_training_weights_constraints.py
 
 # Plot results from all saved experiment runs
-cd src && uv run python plot_training_results.py
+uv run python src/plot_training_results.py
 ```
-
-Scripts in `src/` use bare imports (`from training import ...`, `from experiment_utils import ...`) so they must be run from the `src/` directory.
 
 ## Architecture
 
 **`src/training.py`** — core training loop. `run_training` uses Adam + Cooper's constrained optimisation; `run_training_without_roll` uses LBFGS for the primal step. Both accept a `TrainingConfig` (hard/soft constraints, learning rates, steps) and return a `TrainingHistory` (divergence, augmented loss, per-constraint violations per step).
 
-**`src/experiment_utils.py`** — shared helpers used by all experiment scripts: `run_grid` sweeps over `(dim, loss_fn)` pairs with multiple random initialisations and averages `TrainingHistory`; `plot_loss_grid` and `plot_all_constraints_grid` generate the standard figures.
+**`src/experiment_utils.py`** — shared helpers used by all experiment scripts: `run_grid` sweeps over `(dim, loss_fn)` pairs with multiple random initialisations and averages `TrainingHistory`; `plot_loss_grid` and `plot_all_constraints_grid` generate the standard figures; `constraint_kinds_from_config` maps each constraint name to `"hard"`/`"soft"`. Constraint-violation plot titles show the LaTeX formula for the recorded violation (from `_CONSTRAINT_VIOLATION_FORMULAS`), choosing the hard or soft form via the `constraint_kinds` passed in (hard records an L1/relu magnitude, soft records the squared penalty).
 
 **`src/optimizer_training_*.py`** — individual experiment scripts. All reduce K=5→K=2 over `DIMS=[1,2,3]` and `LOSS_FNS=[l2, jr2, cs]`. Six scripts share a fixed template; one (`constraint_search`) is structurally different.
+
+**src/deep_trainings/** - contains deeper training runs (e.g. 1000 steps) for selected constraint types 
 
 **Shared template** (six scripts):
 1. Load `dirs.json` to resolve `SUBDIR`.
 2. Declare top-level constants: `K_TARGET=5`, `K_PRED=2`, `N_STEPS`, `DIMS`, `LOSS_FNS`, `TITLE`, `STEM`, `SUBDIR`.
 3. Define `make_config(dim) -> TrainingConfig` — the only thing that varies between scripts.
 4. Call `run_grid(DIMS, LOSS_FNS, make_config, k_target=K_TARGET, k_pred=K_PRED)`.
-5. Pickle `{"results", "dims", "loss_fns", "title", "stem"}` to `data/<SUBDIR>/<STEM>.pkl`.
+5. Pickle `{"results", "dims", "loss_fns", "title", "stem", "constraint_kinds"}` to `data/<SUBDIR>/<STEM>.pkl` (`constraint_kinds` comes from `constraint_kinds_from_config(make_config(DIMS[0]))` and drives the violation-formula titles; pickles missing it fall back to the hard formula).
 
 | Script suffix | STEM | SUBDIR key | N_STEPS | Constraint mix |
 |---|---|---|---|---|
@@ -67,7 +67,7 @@ Scripts in `src/` use bare imports (`from training import ...`, `from experiment
 
 **`optimizer_training_constraint_search.py`** — structurally different. Iterates all 16 combinations of hard/soft for (sum, weights, mean, cov); runs `run_training` directly (not `run_grid`); saves per-combination figures and a single `data/constraint_search_results.parquet` (columns: `combo_code`, `combo_label`, `dim`, `loss_fn`, `step`, `pure_loss_mean`, `aug_loss_mean`). No `STEM`/`SUBDIR` constants.
 
-**`src/plot_training_results.py`** — standalone script that loads every `.pkl` under `data/` and regenerates all figures into the mirrored `figures/` tree.
+**`src/plot_training_results.py`** — standalone script that loads every `.pkl` under `data/` and regenerates all figures into the mirrored `figures/` tree. It has additional flags that allow you to select a subdirectory or ignore all the files with errors 
 
 **`src/plot_constraint_search_results.py`** — plots results from the constraint-search experiment stored in `data/constraint_search_results.parquet`.
 

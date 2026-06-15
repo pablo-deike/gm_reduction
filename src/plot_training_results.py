@@ -58,6 +58,7 @@ for pkl_path in sorted(DATA_DIR.glob("**/*.pkl")):
             run["loss_fns"],
             title_prefix=title,
             output_prefix=str(out_dir / stem),
+            constraint_kinds=run.get("constraint_kinds"),
         )
         print(f"Saved plots for: {stem} → {out_dir}")
     except Exception as e:

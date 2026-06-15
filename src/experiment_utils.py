@@ -29,9 +29,57 @@ _CONSTRAINT_YLABEL_DEFAULTS: dict[str, str] = {
     "second_moment": "Second-moment mismatch",
 }
 
+# Mathematical formula (LaTeX) for the scalar violation that is actually
+# recorded per step, given separately for the hard and soft encodings:
+#   hard -> fn(...).clamp(min=0).sum()  (an L1 / relu magnitude)
+#   soft -> fn(...)                     (the squared L2 penalty)
+# These are shown in the plot titles so the figure documents exactly how the
+# violation is measured.
+_CONSTRAINT_VIOLATION_FORMULAS: dict[str, dict[str, str]] = {
+    "sum_one": {
+        "hard": r"$\left|\sum_i w_i - 1\right|$",
+        "soft": r"$\left(\sum_i w_i - 1\right)^2$",
+    },
+    "positive": {
+        "hard": r"$\sum_i \max(-w_i,\,0) = \frac{1}{2}\sum_i\left(|w_i| - w_i\right)$",
+        "soft": r"$\sum_i \max(-w_i,\,0)^2$",
+    },
+    "first_moment": {
+        "hard": r"$\sum_d |m_d - m^*_d|,\quad m=\sum_i w_i\mu_i$",
+        "soft": r"$\sum_d (m_d - m^*_d)^2,\quad m=\sum_i w_i\mu_i$",
+    },
+    "second_moment": {
+        "hard": r"$\sum_{j,k}|S_{jk}-S^*_{jk}|,\quad S=\sum_i w_i(\Sigma_i+\mu_i\mu_i^\top)$",
+        "soft": r"$\sum_{j,k}(S_{jk}-S^*_{jk})^2,\quad S=\sum_i w_i(\Sigma_i+\mu_i\mu_i^\top)$",
+    },
+}
+
 
 def _loss_fn_label(loss_fn: Callable) -> str:
     return _LOSS_FN_DISPLAY_NAMES.get(loss_fn.__name__, loss_fn.__name__)
+
+
+def _violation_formula(name: str, kind: str | None) -> str | None:
+    """LaTeX formula for the recorded violation of ``name`` under the given kind.
+
+    ``kind`` is ``"hard"`` or ``"soft"``; if unknown, falls back to the hard
+    form (the default encoding recorded as an L1/relu magnitude).
+    """
+    entry = _CONSTRAINT_VIOLATION_FORMULAS.get(name)
+    if entry is None:
+        return None
+    return entry.get(kind or "hard") or entry.get("hard") or next(iter(entry.values()))
+
+
+def constraint_kinds_from_config(config: TrainingConfig) -> dict[str, str]:
+    """Map each constraint name to ``"hard"`` or ``"soft"`` as used in ``config``.
+
+    Stored alongside experiment results so the violation plots can show the
+    formula that matches what is actually recorded for that encoding.
+    """
+    kinds = {name: "hard" for name in config.hard_constraints}
+    kinds.update({name: "soft" for name in config.soft_constraints})
+    return kinds
 
 
 # ---------------------------------------------------------------------------
@@ -137,12 +185,18 @@ def plot_constraint_violation_grid(
     ylabel: str,
     title: str,
     output_path: str,
+    kind: str | None = None,
 ) -> None:
     """Plot a single constraint's violation over training steps in a (dims x loss_fns) grid.
 
     For hard constraints the value is the sum of positive (violated) constraint values.
     For soft constraints it is the raw penalty value.
+
+    ``kind`` (``"hard"``/``"soft"``) selects which violation formula is shown in
+    the figure title; if omitted the hard form is assumed.
     """
+    formula = _violation_formula(constraint_name, kind)
+    suptitle = f"{title}\nViolation measure: {formula}" if formula else title
     fig, axes = plt.subplots(
         len(dims), len(loss_fns),
         figsize=(max(5 * len(loss_fns), 8), 4 * len(dims)),
@@ -158,7 +212,7 @@ def plot_constraint_violation_grid(
             ax.set_title(f"{_loss_fn_label(loss_fn)}, $d={dim}$")
             ax.set_xlabel("Training step")
             ax.set_ylabel(ylabel)
-    fig.suptitle(title, fontsize=13, wrap=True)
+    fig.suptitle(suptitle, fontsize=13, wrap=True)
     fig.tight_layout()
     fig.savefig(output_path, dpi=300, bbox_inches="tight", pad_inches=0.2)
 
@@ -170,8 +224,14 @@ def plot_all_constraints_grid(
     title_prefix: str,
     output_prefix: str,
     ylabels: dict[str, str] | None = None,
+    constraint_kinds: dict[str, str] | None = None,
 ) -> None:
-    """Convenience wrapper: call ``plot_constraint_violation_grid`` for every tracked constraint."""
+    """Convenience wrapper: call ``plot_constraint_violation_grid`` for every tracked constraint.
+
+    ``constraint_kinds`` maps each constraint name to ``"hard"`` or ``"soft"`` so
+    the title can show the formula that matches the recorded encoding; when a
+    name is missing the hard form is assumed.
+    """
     sample_history = next(iter(results.values()))
     for name in sample_history.constraint_violations:
         ylabel = (ylabels or {}).get(name) or _CONSTRAINT_YLABEL_DEFAULTS.get(name, name)
@@ -183,4 +243,5 @@ def plot_all_constraints_grid(
             ylabel=ylabel,
             title=f"{title_prefix}: {ylabel.lower()}",
             output_path=f"{output_prefix}_{name}.png",
+            kind=(constraint_kinds or {}).get(name),
         )
