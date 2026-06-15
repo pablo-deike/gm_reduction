@@ -67,8 +67,12 @@ def solve_l2_weights_qp(
         Optimal simplex weights and the corresponding ISE value.
     """
     with torch.no_grad():
-        h_p = _calc_integral_self_gm_lower_blocked(prediction_gm).cpu().numpy()  # (k, k)
-        h_pq = _calc_integral_outer_prod_gm_blocked(prediction_gm, target_gm).cpu().numpy()  # (k, m)
+        h_p = (
+            _calc_integral_self_gm_lower_blocked(prediction_gm).cpu().numpy()
+        )  # (k, k)
+        h_pq = (
+            _calc_integral_outer_prod_gm_blocked(prediction_gm, target_gm).cpu().numpy()
+        )  # (k, m)
         h_q = _calc_integral_self_gm_lower_blocked(target_gm).cpu().numpy()  # (m, m)
         w_q = target_gm.weights.cpu().numpy()
 
@@ -86,13 +90,20 @@ def solve_l2_weights_qp(
     bounds = [(0.0, 1.0)] * k
 
     rng = np.random.default_rng(seed)
-    starts = [np.full(k, 1.0 / k)] + [rng.dirichlet(np.ones(k)) for _ in range(n_starts)]
+    starts = [np.full(k, 1.0 / k)] + [
+        rng.dirichlet(np.ones(k)) for _ in range(n_starts)
+    ]
 
     best_w: np.ndarray | None = None
     best_f = np.inf
     for w0 in starts:
         res = minimize(
-            f, w0, jac=grad, method="SLSQP", bounds=bounds, constraints=cons,
+            f,
+            w0,
+            jac=grad,
+            method="SLSQP",
+            bounds=bounds,
+            constraints=cons,
             options={"ftol": 1e-12, "maxiter": 500},
         )
         if res.success and res.fun < best_f:
@@ -133,12 +144,16 @@ def test_weights_only_l2_reaches_qp_optimum(dim: int) -> None:
     final_w = prediction_gm.weights.detach()
 
     assert torch.allclose(prediction_gm.means.detach(), means_before), "means changed"
-    assert torch.allclose(prediction_gm.covariances.detach(), covs_before), "covariances changed"
+    assert torch.allclose(prediction_gm.covariances.detach(), covs_before), (
+        "covariances changed"
+    )
 
     assert abs(final_w.sum().item() - 1.0) < FEAS_TOL, (
         f"weights sum {final_w.sum().item():.2e} not ~1"
     )
-    assert final_w.min().item() > -FEAS_TOL, f"negative weight {final_w.min().item():.2e}"
+    assert final_w.min().item() > -FEAS_TOL, (
+        f"negative weight {final_w.min().item():.2e}"
+    )
 
     # 3. Core check: the achieved ISE matches the global QP optimum.
     slack = RTOL * abs(qp_obj) + ATOL

@@ -6,7 +6,12 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from gmtorch._gaussian_mixture import GaussianMixture
-from src.training import TrainingConfig, TrainingHistory, extract_gm_params, run_training
+from src.training import (
+    TrainingConfig,
+    TrainingHistory,
+    extract_gm_params,
+    run_training,
+)
 
 # ---------------------------------------------------------------------------
 # Display-name registries
@@ -99,7 +104,9 @@ def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
         divergence=np.mean([r.divergence for r in runs], axis=0).tolist(),
         augmented_loss=np.mean([r.augmented_loss for r in runs], axis=0).tolist(),
         constraint_violations={
-            name: np.mean([r.constraint_violations[name] for r in runs], axis=0).tolist()
+            name: np.mean(
+                [r.constraint_violations[name] for r in runs], axis=0
+            ).tolist()
             for name in names
         },
         all_final_params=[p for r in runs for p in r.all_final_params],
@@ -158,7 +165,8 @@ def plot_loss_grid(
 ) -> None:
     """Plot divergence and augmented loss curves in a (dims x loss_fns) grid."""
     fig, axes = plt.subplots(
-        len(dims), len(loss_fns),
+        len(dims),
+        len(loss_fns),
         figsize=(max(5 * len(loss_fns), 8), 4 * len(dims)),
         squeeze=False,
     )
@@ -198,7 +206,8 @@ def plot_constraint_violation_grid(
     formula = _violation_formula(constraint_name, kind)
     suptitle = f"{title}\nViolation measure: {formula}" if formula else title
     fig, axes = plt.subplots(
-        len(dims), len(loss_fns),
+        len(dims),
+        len(loss_fns),
         figsize=(max(5 * len(loss_fns), 8), 4 * len(dims)),
         squeeze=False,
     )
@@ -234,7 +243,9 @@ def plot_all_constraints_grid(
     """
     sample_history = next(iter(results.values()))
     for name in sample_history.constraint_violations:
-        ylabel = (ylabels or {}).get(name) or _CONSTRAINT_YLABEL_DEFAULTS.get(name, name)
+        ylabel = (ylabels or {}).get(name) or _CONSTRAINT_YLABEL_DEFAULTS.get(
+            name, name
+        )
         plot_constraint_violation_grid(
             results=results,
             dims=dims,

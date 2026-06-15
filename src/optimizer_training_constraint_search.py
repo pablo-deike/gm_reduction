@@ -36,7 +36,9 @@ loss_functions = [l2_divergence, jr2_divergence, cs_divergence]
 constraint_combinations = list(itertools.product([False, True], repeat=4))
 
 
-def _combo_label(sum_hard: bool, weights_hard: bool, moment_hard: bool, cov_hard: bool) -> str:
+def _combo_label(
+    sum_hard: bool, weights_hard: bool, moment_hard: bool, cov_hard: bool
+) -> str:
     return (
         f"sum={'H' if sum_hard else 'S'}"
         f"  weights={'H' if weights_hard else 'S'}"
@@ -45,7 +47,9 @@ def _combo_label(sum_hard: bool, weights_hard: bool, moment_hard: bool, cov_hard
     )
 
 
-def _combo_code(sum_hard: bool, weights_hard: bool, moment_hard: bool, cov_hard: bool) -> str:
+def _combo_code(
+    sum_hard: bool, weights_hard: bool, moment_hard: bool, cov_hard: bool
+) -> str:
     return f"{'H' if sum_hard else 'S'}{'H' if weights_hard else 'S'}{'H' if moment_hard else 'S'}{'H' if cov_hard else 'S'}"
 
 
@@ -104,7 +108,9 @@ for sum_hard, weights_hard, moment_hard, cov_hard in constraint_combinations:
                     prediction_gm,
                     target_gm,
                     loss_fn,
-                    TrainingConfig(hard_constraints=hard, soft_constraints=soft, n_steps=N_STEPS),
+                    TrainingConfig(
+                        hard_constraints=hard, soft_constraints=soft, n_steps=N_STEPS
+                    ),
                 )
                 pure_loss_runs.append(history.divergence)
                 aug_loss_runs.append(history.augmented_loss)
@@ -118,16 +124,20 @@ for sum_hard, weights_hard, moment_hard, cov_hard in constraint_combinations:
             ax.set_xlabel("step")
             ax.set_ylabel("loss")
 
-            for step, (pure_loss_value, aug_loss_value) in enumerate(zip(pure_loss_mean, aug_loss_mean)):
-                parquet_records.append({
-                    "combo_code": code,
-                    "combo_label": label,
-                    "dim": dim,
-                    "loss_fn": loss_fn.__name__,
-                    "step": step,
-                    "pure_loss_mean": float(pure_loss_value),
-                    "aug_loss_mean": float(aug_loss_value),
-                })
+            for step, (pure_loss_value, aug_loss_value) in enumerate(
+                zip(pure_loss_mean, aug_loss_mean)
+            ):
+                parquet_records.append(
+                    {
+                        "combo_code": code,
+                        "combo_label": label,
+                        "dim": dim,
+                        "loss_fn": loss_fn.__name__,
+                        "step": step,
+                        "pure_loss_mean": float(pure_loss_value),
+                        "aug_loss_mean": float(aug_loss_value),
+                    }
+                )
 
     plt.tight_layout()
     filename = FIGURES_DIR / f"constraint_search_{code}.png"
@@ -138,4 +148,3 @@ for sum_hard, weights_hard, moment_hard, cov_hard in constraint_combinations:
 parquet_path = DATA_DIR / "constraint_search_results.parquet"
 pl.DataFrame(parquet_records).write_parquet(parquet_path)
 print(f"\nSaved: {parquet_path}")
-

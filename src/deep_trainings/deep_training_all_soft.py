@@ -5,7 +5,12 @@ from pathlib import Path
 _dirs = json.loads((Path(__file__).parent.parent.parent / "dirs.json").read_text())
 
 from gmtorch.divergences import cs_divergence, jr2_divergence, l2_divergence
-from gmtorch.optimizer import first_moment_match_soft, sum_to_one_soft, second_moment_match_soft, weights_positive_soft
+from gmtorch.optimizer import (
+    first_moment_match_soft,
+    sum_to_one_soft,
+    second_moment_match_soft,
+    weights_positive_soft,
+)
 from src.training import TrainingConfig
 from src.experiment_utils import constraint_kinds_from_config, run_grid
 
@@ -23,7 +28,12 @@ SUBDIR = _dirs["experiments"]["k5_to_k2_deep_training_l2"]
 def make_config(dim: int) -> TrainingConfig:
     return TrainingConfig(
         hard_constraints={},
-        soft_constraints={"weights_sum_to_one": sum_to_one_soft(), "weights_positive": weights_positive_soft() ,"first_moment": first_moment_match_soft(), "second_moment": second_moment_match_soft()},
+        soft_constraints={
+            "weights_sum_to_one": sum_to_one_soft(),
+            "weights_positive": weights_positive_soft(),
+            "first_moment": first_moment_match_soft(),
+            "second_moment": second_moment_match_soft(),
+        },
         n_steps=N_STEPS,
         lr_primal=0.01,
         use_augmented_lagrangian=False,
@@ -36,7 +46,14 @@ results = run_grid(DIMS, LOSS_FNS, make_config, k_target=K_TARGET, k_pred=K_PRED
 DATA_DIR = Path(__file__).parent.parent.parent / "data" / SUBDIR
 with open(DATA_DIR / f"{STEM}.pkl", "wb") as f:
     pickle.dump(
-        {"results": results, "dims": DIMS, "loss_fns": LOSS_FNS, "title": TITLE, "stem": STEM, "constraint_kinds": constraint_kinds_from_config(make_config(DIMS[0]))},
+        {
+            "results": results,
+            "dims": DIMS,
+            "loss_fns": LOSS_FNS,
+            "title": TITLE,
+            "stem": STEM,
+            "constraint_kinds": constraint_kinds_from_config(make_config(DIMS[0])),
+        },
         f,
     )
 print(f"Saved: {DATA_DIR / STEM}.pkl")

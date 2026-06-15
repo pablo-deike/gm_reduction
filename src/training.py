@@ -66,7 +66,9 @@ def _record_violations(
     violations: dict[str, list[float]],
 ) -> None:
     for name, spec in hard_specs.items():
-        violations[name].append(spec.fn(prediction_gm, target_gm).clamp(min=0).sum().item())
+        violations[name].append(
+            spec.fn(prediction_gm, target_gm).clamp(min=0).sum().item()
+        )
     for name, spec in soft_specs.items():
         violations[name].append(spec.fn(prediction_gm, target_gm).item())
 
@@ -120,7 +122,9 @@ def run_training(
     hard constraints store the sum of positive (violated) constraint values,
     soft constraints store the raw penalty value.
     """
-    formulation_type = AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
+    formulation_type = (
+        AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
+    )
     cmp = GmOptimizer(
         hard_constraints=config.hard_constraints,
         soft_constraints=config.soft_constraints,
@@ -128,10 +132,16 @@ def run_training(
         penalty_init=config.penalty_coefficient,
     )
     lower_cholesky_raw = (
-        torch.linalg.cholesky(prediction_gm.covariances) + SIGMA * torch.eye(prediction_gm.dim)
-    ).detach().requires_grad_(True) # [n_components, dim, dim]
+        (
+            torch.linalg.cholesky(prediction_gm.covariances)
+            + SIGMA * torch.eye(prediction_gm.dim)
+        )
+        .detach()
+        .requires_grad_(True)
+    )  # [n_components, dim, dim]
     primal_optimizer = torch.optim.Adam(
-        [prediction_gm.weights, prediction_gm.means, lower_cholesky_raw], lr=config.lr_primal
+        [prediction_gm.weights, prediction_gm.means, lower_cholesky_raw],
+        lr=config.lr_primal,
     )
     divergence_history: list[float] = []
     augmented_loss_history: list[float] = []
@@ -141,7 +151,9 @@ def run_training(
     }
 
     if config.hard_constraints:
-        dual_optimizer = torch.optim.Adam(cmp.dual_parameters(), lr=config.lr_dual, maximize=True)
+        dual_optimizer = torch.optim.Adam(
+            cmp.dual_parameters(), lr=config.lr_dual, maximize=True
+        )
         constrained_optimizer = cooper.optim.SimultaneousOptimizer(
             primal_optimizers=primal_optimizer, dual_optimizers=dual_optimizer, cmp=cmp
         )
@@ -160,14 +172,18 @@ def run_training(
             with torch.no_grad():
                 divergence_history.append(loss_fn(prediction_gm, target_gm).item())
                 _record_violations(
-                    prediction_gm, target_gm,
-                    config.hard_constraints, config.soft_constraints,
+                    prediction_gm,
+                    target_gm,
+                    config.hard_constraints,
+                    config.soft_constraints,
                     constraint_history,
                 )
     else:
         for _ in range(config.n_steps):
             primal_optimizer.zero_grad()
-            state = cmp.compute_cmp_state(inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn)
+            state = cmp.compute_cmp_state(
+                inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
+            )
             loss = state.loss
             assert loss is not None
             loss.backward()  # type: ignore[no-untyped-call]
@@ -176,13 +192,17 @@ def run_training(
             with torch.no_grad():
                 divergence_history.append(loss_fn(prediction_gm, target_gm).item())
                 _record_violations(
-                    prediction_gm, target_gm,
-                    config.hard_constraints, config.soft_constraints,
+                    prediction_gm,
+                    target_gm,
+                    config.hard_constraints,
+                    config.soft_constraints,
                     constraint_history,
                 )
 
     with torch.no_grad():
-        prediction_gm.covariances.copy_(lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
+        prediction_gm.covariances.copy_(
+            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+        )
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
@@ -199,14 +219,33 @@ def run_training_without_roll(
 ) -> TrainingHistory:
     """Run LBFGS training to minimise ``loss_fn(prediction_gm, target_gm)``.
 
-    Optimises the weights and means of ``prediction_gm`` in-place. Hard constraints
-    are enforced via Cooper Lagrange multipliers; soft constraints are added as
-    penalty terms to the primal loss.
+    Optimises the weights, means and covariances of ``prediction_gm`` in-place.
+    Hard constraints are enforced via Cooper Lagrange multipliers; soft constraints
+    are added as penalty terms to the primal loss.
 
-    Each outer step performs multiple primal line-search iterations via LBFGS
-    (updating weights/means) followed by a single dual step (updating multipliers).
+    LBFGS is a quasi-Newton optimiser: each ``step`` runs an inner loop that
+    re-evaluates the objective and its gradient at every trial point, which is why
+    ``torch.optim.LBFGS.step`` *requires* a ``closure``. Cooper's
+    :py:meth:`ConstrainedOptimizer.roll` is incompatible with this — it computes the
+    CMP state once and calls ``primal_optimizer.step()`` with no closure (see
+    ``CooperOptimizer.primal_step``). We therefore drive the optimisation manually
+    and use Cooper only to assemble the primal/dual Lagrangians.
+
+    The scheme is the alternating primal-then-dual update of Cooper's
+    ``AlternatingPrimalDualOptimizer``:
+
+    * **Primal phase** (λ fixed): LBFGS minimises the primal Lagrangian
+      ``L_primal(x, λ) = f(x) + λᵀ g̃(x)`` (plus the quadratic term for the augmented
+      formulation). Cooper detaches λ inside ``compute_primal_weighted_violation``,
+      so the closure's ``backward`` only populates gradients on the primal variables —
+      the multipliers are never touched during this phase.
+    * **Dual phase** (x fixed): recompute the violations at the new ``x`` and take one
+      ascent step on λ via the dual Lagrangian ``L_dual(x, λ) = λᵀ g(x).detach()``,
+      followed by ``multiplier.post_step_()`` which projects λ ≥ 0 for inequalities.
     """
-    formulation_type = AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
+    formulation_type = (
+        AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
+    )
     cmp = GmOptimizer(
         hard_constraints=config.hard_constraints,
         soft_constraints=config.soft_constraints,
@@ -214,8 +253,13 @@ def run_training_without_roll(
         penalty_init=config.penalty_coefficient,
     )
     lower_cholesky_raw = (
-        torch.linalg.cholesky(prediction_gm.covariances) + SIGMA * torch.eye(prediction_gm.dim)
-    ).detach().requires_grad_(True)
+        (
+            torch.linalg.cholesky(prediction_gm.covariances)
+            + SIGMA * torch.eye(prediction_gm.dim)
+        )
+        .detach()
+        .requires_grad_(True)
+    )
     primal_optimizer = torch.optim.LBFGS(
         [prediction_gm.weights, prediction_gm.means, lower_cholesky_raw],
         lr=config.lr_primal,
@@ -223,6 +267,12 @@ def run_training_without_roll(
         history_size=config.history_size,
         line_search_fn=None,
     )
+    dual_optimizer = (
+        torch.optim.Adam(cmp.dual_parameters(), lr=config.lr_dual, maximize=True)
+        if config.hard_constraints
+        else None
+    )
+
     divergence_history: list[float] = []
     augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
@@ -231,60 +281,57 @@ def run_training_without_roll(
     }
 
     def closure() -> torch.Tensor:
-        primal_optimizer.zero_grad()
+        """Re-evaluate the primal Lagrangian and its gradient at the current ``x``.
+
+        Called repeatedly by LBFGS during its inner iterations / line search. With no
+        contributing hard constraints ``compute_primal_lagrangian`` returns just
+        ``f(x).clone()``, so this same closure also drives the unconstrained case.
+        """
+        primal_optimizer.zero_grad(set_to_none=True)
         cmp_state = cmp.compute_cmp_state(
             inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
         )
-        primal_lagrangian = cmp_state.compute_primal_lagrangian()
-        primal_lagrangian.backward()
-        assert primal_lagrangian.lagrangian is not None
-        return primal_lagrangian.lagrangian
+        primal_lagrangian_store = cmp_state.compute_primal_lagrangian()
+        primal_lagrangian_store.backward()
+        assert primal_lagrangian_store.lagrangian is not None
+        return primal_lagrangian_store.lagrangian
 
-    if config.hard_constraints:
-        dual_optimizer = torch.optim.Adam(cmp.dual_parameters(), lr=config.lr_dual, maximize=True)
-        constrained_optimizer = cooper.optim.SimultaneousOptimizer(
-            primal_optimizers=primal_optimizer, dual_optimizers=dual_optimizer, cmp=cmp
+    for _ in range(config.n_steps):
+        # --- Primal phase: λ fixed, LBFGS (partially) minimises L_primal over x. ---
+        # The primal objective shifts whenever λ is updated, so the (s, y) curvature
+        # pairs from the previous outer step approximate a stale Hessian — reset them.
+        primal_optimizer.state.clear()
+        primal_optimizer.step(closure)
+
+        # --- Dual phase: one ascent step on λ using the violations at the new x. ---
+        cmp_state = cmp.compute_cmp_state(
+            inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
         )
-        for _ in range(config.n_steps):
-            # λ just changed, so old (s,y) curvature pairs are stale — reset history.
-            primal_optimizer.state.clear()
-            primal_optimizer.step(closure)
+        if dual_optimizer is not None:
+            dual_optimizer.zero_grad(set_to_none=True)
+            cmp_state.compute_dual_lagrangian().backward()
+            dual_optimizer.step()
+            # Project the multipliers (λ ≥ 0 for inequalities); the dual Lagrangian's
+            # gradient is g(x).detach(), so x is unaffected by this phase.
+            for multiplier in cmp.multipliers():
+                multiplier.post_step_()
 
-            dual_optimizer.zero_grad()
-            cmp_state = cmp.compute_cmp_state(
-                inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
+        assert cmp_state.loss is not None
+        augmented_loss_history.append(cmp_state.loss.item())
+        with torch.no_grad():
+            divergence_history.append(loss_fn(prediction_gm, target_gm).item())
+            _record_violations(
+                prediction_gm,
+                target_gm,
+                config.hard_constraints,
+                config.soft_constraints,
+                constraint_history,
             )
-            dual_lagrangian = cmp_state.compute_dual_lagrangian()
-            dual_lagrangian.backward()
-            constrained_optimizer.dual_step()
 
-            assert cmp_state.loss is not None
-            augmented_loss_history.append(cmp_state.loss.item())
-            with torch.no_grad():
-                divergence_history.append(loss_fn(prediction_gm, target_gm).item())
-                _record_violations(
-                    prediction_gm, target_gm,
-                    config.hard_constraints, config.soft_constraints,
-                    constraint_history,
-                )
-    else:
-        for _ in range(config.n_steps):
-            primal_optimizer.zero_grad()
-            state = cmp.compute_cmp_state(inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn)
-            loss = state.loss
-            assert loss is not None
-            loss.backward()  # type: ignore[no-untyped-call]
-            primal_optimizer.step(closure)
-            augmented_loss_history.append(loss.item())
-            with torch.no_grad():
-                divergence_history.append(loss_fn(prediction_gm, target_gm).item())
-                _record_violations(
-                    prediction_gm, target_gm,
-                    config.hard_constraints, config.soft_constraints,
-                    constraint_history,
-                )
-
-    prediction_gm.covariances.copy_(lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
+    with torch.no_grad():
+        prediction_gm.covariances.copy_(
+            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+        )
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,

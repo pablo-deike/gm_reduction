@@ -27,7 +27,10 @@ def test_same_k_different_starts_converges_to_zero() -> None:
     prediction_gm = make_diagonal_gmm(
         weights=[0.6, 0.4], means=[[0.0], [0.5]], variances=[[0.5], [0.5]]
     )
-    soft = {"sum_one": sum_to_one_soft(weight=1.0), "positive": weights_positive_soft(weight=1.0)}
+    soft = {
+        "sum_one": sum_to_one_soft(weight=1.0),
+        "positive": weights_positive_soft(weight=1.0),
+    }
 
     history = run_training(
         prediction_gm,
@@ -59,7 +62,11 @@ def test_same_k_different_starts_converges_to_zero_hard_constraints() -> None:
         target_gm,
         l2_divergence,
         TrainingConfig(
-            hard_constraints=hard, soft_constraints=soft, n_steps=300, lr_primal=1e-2, lr_dual=1e-3
+            hard_constraints=hard,
+            soft_constraints=soft,
+            n_steps=300,
+            lr_primal=1e-2,
+            lr_dual=1e-3,
         ),
     )
 
@@ -71,8 +78,12 @@ def test_same_k_different_starts_converges_to_zero_hard_constraints() -> None:
 
 def test_identical_gmms_loss_is_zero() -> None:
     """When prediction and target are identical, l2 divergence stays zero throughout training."""
-    gmm_a = make_diagonal_gmm(weights=[0.4, 0.6], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]])
-    gmm_b = make_diagonal_gmm(weights=[0.4, 0.6], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]])
+    gmm_a = make_diagonal_gmm(
+        weights=[0.4, 0.6], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]]
+    )
+    gmm_b = make_diagonal_gmm(
+        weights=[0.4, 0.6], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]]
+    )
 
     assert l2_divergence(gmm_a, gmm_b).item() < IDENTICAL_L2_THRESHOLD, (
         "l2 divergence between identical GMMs should be zero"

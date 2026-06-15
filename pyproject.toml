@@ -16,6 +16,7 @@ dev = [
     "pytest>=8.3.4",
     "pytest-cov>=7.0.0",
 	"polars",
+	"ruff",
 ]
 
 [tool.uv.sources]

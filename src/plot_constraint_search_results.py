@@ -18,11 +18,22 @@ for combo_code in combo_codes:
     combo_label = combo_df["combo_label"][0]
 
     for metric, col, out_dir in [
-        ("Divergence", "pure_loss_mean", FIGURES_DIR / "constraint_search" / "divergence"),
-        ("Augmented Loss", "aug_loss_mean", FIGURES_DIR / "constraint_search" / "augmented_loss"),
+        (
+            "Divergence",
+            "pure_loss_mean",
+            FIGURES_DIR / "constraint_search" / "divergence",
+        ),
+        (
+            "Augmented Loss",
+            "aug_loss_mean",
+            FIGURES_DIR / "constraint_search" / "augmented_loss",
+        ),
     ]:
         fig, axes = plt.subplots(len(dims), len(loss_fns), figsize=(15, 12))
-        fig.suptitle(f"{metric} — {combo_label}  [{combo_code}] for reduction from 5 to 2 components", fontsize=13)
+        fig.suptitle(
+            f"{metric} — {combo_label}  [{combo_code}] for reduction from 5 to 2 components",
+            fontsize=13,
+        )
 
         for row, dim in enumerate(dims):
             for col_idx, loss_fn in enumerate(loss_fns):
