@@ -2,10 +2,12 @@
   "experiments": {
     "k5_to_k2_lagrangian": "k5_to_k2/lagrangian",
     "k5_to_k2_augmented":  "k5_to_k2/augmented_lagrangian",
-	"k5_to_k2_deep_training_l2": "k5_to_k2/deep_training/l2"
+	"k5_to_k2_deep_training_l2": "k5_to_k2/deep_training/l2",
+	"k5_to_k2_lbfgs": "k5_to_k2/lbfgs"
   },
   "figures_extra": [
     "constraint_search/divergence",
-    "constraint_search/augmented_loss"
+    "constraint_search/augmented_loss",
+	"constraint_search/lfbgs_solver"
   ]
 }

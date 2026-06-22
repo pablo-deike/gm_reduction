@@ -76,6 +76,48 @@ def test_same_k_different_starts_converges_to_zero_hard_constraints() -> None:
     )
 
 
+def test_separated_clusters_components_split() -> None:
+    """Linearly separable target: prediction components must split, one per cluster.
+
+    The target is two tight, far-apart clumps (around -5 and +5) with negligible
+    density in between, so a straight line separates them. Reducing 4->2, the
+    correct answer is one prediction component per cluster. The prediction starts
+    with both means near the centre (asymmetric to break symmetry), so they must
+    migrate outward across the empty valley. This detects a "confused" optimizer
+    that instead collapses both components to the mean (~0), piles both onto a
+    single cluster, or stalls in the flat between-mode region.
+    """
+    torch.manual_seed(42)
+    target_gm = make_diagonal_gmm(
+        weights=[0.25, 0.25, 0.25, 0.25],
+        means=[[-5.2], [-4.8], [4.8], [5.2]],
+        variances=[[0.5], [0.5], [0.5], [0.5]],
+    )
+    prediction_gm = make_diagonal_gmm(
+        weights=[0.5, 0.5], means=[[-1.0], [1.0]], variances=[[1.0], [1.0]]
+    )
+    soft = {
+        "sum_one": sum_to_one_soft(weight=1.0),
+        "positive": weights_positive_soft(weight=1.0),
+    }
+
+    history = run_training(
+        prediction_gm,
+        target_gm,
+        l2_divergence,
+        TrainingConfig(soft_constraints=soft, n_steps=500, lr_primal=1e-2),
+    )
+
+    assert history.divergence[-1] < history.divergence[0], "loss did not decrease"
+
+    final_means = sorted(m[0] for m in history.all_final_params[0]["means"])
+    min_mean, max_mean = final_means[0], final_means[-1]
+    assert min_mean < -2.0 and max_mean > 2.0, (
+        "components did not split across the two clusters "
+        f"(final means sorted: {final_means})"
+    )
+
+
 def test_identical_gmms_loss_is_zero() -> None:
     """When prediction and target are identical, l2 divergence stays zero throughout training."""
     gmm_a = make_diagonal_gmm(

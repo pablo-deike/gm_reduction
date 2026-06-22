@@ -265,7 +265,6 @@ def run_training_without_roll(
         lr=config.lr_primal,
         max_iter=config.max_iter,
         history_size=config.history_size,
-        line_search_fn=None,
     )
     dual_optimizer = (
         torch.optim.Adam(cmp.dual_parameters(), lr=config.lr_dual, maximize=True)

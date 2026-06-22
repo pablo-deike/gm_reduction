@@ -14,7 +14,7 @@ parser.add_argument(
     "subdirs",
     nargs="*",
     metavar="SUBDIR",
-    help="subpaths under data/ to plot (e.g. 'deep_training/l2'); matched against any contiguous segment of the file's directory path; if omitted, all are plotted",
+    help="subpaths under data/ to plot (e.g. 'deep_training/l2') or a file stem (e.g. 'reduction_hard_moments'); matched against any contiguous segment of the file's directory path or its stem; if omitted, all are plotted",
 )
 parser.add_argument(
     "--ignore-errors",
@@ -28,9 +28,12 @@ filter_subdirs = [Path(s).parts for s in args.subdirs]
 def _matches(pkl_path: Path) -> bool:
     rel_parts = pkl_path.parent.relative_to(DATA_DIR).parts
     return any(
-        rel_parts[i : i + len(f)] == f
+        pkl_path.stem == f[-1]
+        or any(
+            rel_parts[i : i + len(f)] == f
+            for i in range(len(rel_parts) - len(f) + 1)
+        )
         for f in filter_subdirs
-        for i in range(len(rel_parts) - len(f) + 1)
     )
 
 
