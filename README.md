@@ -39,7 +39,7 @@ Each script runs a grid of training configurations and saves results to `data/`:
 Run any of them directly:
 
 ```bash
-uv run python optimizer_training_weights_constraints.py
+uv run python src/optimizer_training_weights_constraints.py
 ```
 
 Results are saved as `.pkl` files under `data/k5_to_k2/` (or `data/constraint_search_results.parquet` for the constraint search).
@@ -49,11 +49,37 @@ Results are saved as `.pkl` files under `data/k5_to_k2/` (or `data/constraint_se
 After running experiments, generate all figures from saved results:
 
 ```bash
-uv run python plot_training_results.py          # plots all .pkl experiment results
-uv run python plot_constraint_search_results.py  # plots constraint search parquet
+uv run python src/plot_training_results.py           # plots all .pkl experiment results
+uv run python src/plot_constraint_search_results.py  # plots constraint search parquet
 ```
 
 Figures are saved to the mirrored `figures/` tree.
+
+#### Plotting a subset
+
+`plot_training_results.py` accepts one or more positional filters to plot only
+selected results. Each filter matches either a **directory segment** under
+`data/` or a **file stem** (the `.pkl` filename without extension):
+
+```bash
+# By directory segment (any contiguous part of the path under data/)
+uv run python src/plot_training_results.py lbfgs
+uv run python src/plot_training_results.py k5_to_k2/lbfgs
+uv run python src/plot_training_results.py deep_training/l2
+
+# By file stem (plots every matching pickle, in any subdir)
+uv run python src/plot_training_results.py reduction_hard_moments
+
+# Multiple filters at once
+uv run python src/plot_training_results.py lbfgs deep_training/l2
+```
+
+Add `--ignore-errors` to skip any pickle that fails to load or plot instead of
+crashing:
+
+```bash
+uv run python src/plot_training_results.py --ignore-errors
+```
 
 ## Running tests
 
