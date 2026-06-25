@@ -19,9 +19,10 @@ from gmtorch._gaussian_mixture import GaussianMixture
 from src.synthetic_data.sample import SyntheticMixture
 
 # Characteristic variance of a single component; all knobs are expressed relative to it.
+# NOTE: This parameter is not exposed to the user, but it could be if we wanted to sweep over it. It may not be needed if we generate the covariances in a deterministic way (e.g. log-spaced eigenvalues) instead of randomly.
 BASE_VAR = 1.0
 
-
+# NOTE: We may wwant to consider how we are generating the covariances. RIght now this is mostly a random process where we generate a random rotation and then apply it to a diagonal matrix with log-spaced eigenvalues.
 def _random_covariances(order: int, dim: int, anisotropy: float) -> torch.Tensor:
     """Stack ``order`` covariances each with eigenvalue condition number ``anisotropy``.
 

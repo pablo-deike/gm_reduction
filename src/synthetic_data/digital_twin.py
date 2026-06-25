@@ -4,9 +4,12 @@ A digital twin runs a recursive belief update; when the latent regime is uncerta
 belief is multimodal and the number of mixture components *grows* each step (one branch
 per regime hypothesis), which is exactly why reduction is needed. This module implements
 **one** such step (a Gaussian-sum-filter update with ``H = I``): branch the prior by
-regime, Kalman-predict + measurement-update each branch, and likelihood-reweight. The
-grown posterior mixture is the data point. It is deliberately *not* a stateful loop — no
-full simulation engine.
+regime and Kalman-predict each branch (the time update), then fuse with the measurement.
+The measurement update is exactly a Bayesian fusion ``posterior ∝ prior × likelihood``,
+so it is delegated to :func:`gmtorch.fusion.bayesian_fusion_gmm` — fusing the predicted
+mixture with a single-component "measurement" GM ``N(y, R)`` reproduces the per-component
+Kalman update and likelihood reweighting. The grown posterior mixture is the data point.
+It is deliberately *not* a stateful loop — no full simulation engine.
 """
 
 import math
@@ -14,6 +17,7 @@ import math
 import torch
 
 from gmtorch._gaussian_mixture import GaussianMixture
+from gmtorch.fusion import bayesian_fusion_gmm
 
 from src.synthetic_data.sample import SyntheticMixture
 
@@ -65,36 +69,33 @@ def simulate_twin_step(
             )
             measurement = x_true + math.sqrt(obs_var) * torch.randn(dim)
 
-        # --- Branch, predict, update, reweight. ---
-        means, covs, log_weights = [], [], []
+        # --- Time update: branch by regime and Kalman-predict each branch. ---
+        # Weights carry the prior component weight times the (uniform) regime prior.
+        means, covs, weights = [], [], []
         for i in range(prior_gm.n_components):
             for regime in regimes:
-                mean_pred = prior_m[i] + regime["drift"]
-                cov_pred = prior_c[i] + regime["process_var"] * eye
-                innovation_cov = cov_pred + obs_var * eye
-                gain = cov_pred @ torch.linalg.inv(innovation_cov)
-                mean_upd = mean_pred + gain @ (measurement - mean_pred)
-                cov_upd = (eye - gain) @ cov_pred
-                cov_upd = 0.5 * (cov_upd + cov_upd.transpose(-1, -2))
-                log_likelihood = torch.distributions.MultivariateNormal(
-                    mean_pred, innovation_cov
-                ).log_prob(measurement)
-                means.append(mean_upd)
-                covs.append(cov_upd)
-                log_weights.append(
-                    math.log(prior_w[i].item() * regime_prior) + log_likelihood
-                )
+                means.append(prior_m[i] + regime["drift"])
+                covs.append(prior_c[i] + regime["process_var"] * eye)
+                weights.append(prior_w[i].item() * regime_prior)
+        predicted = GaussianMixture(
+            n_components=n_regimes * prior_gm.n_components,
+            dim=dim,
+            weights=torch.tensor(weights),
+            means=torch.stack(means),
+            covariances=torch.stack(covs),
+        )
 
-        weights = torch.softmax(torch.stack(log_weights), dim=0)
-        weights = weights / weights.sum()
-
-    grown = GaussianMixture(
-        n_components=n_regimes * prior_gm.n_components,
-        dim=dim,
-        weights=weights,
-        means=torch.stack(means),
-        covariances=torch.stack(covs),
-    )
+        # --- Measurement update: Bayesian fusion with the likelihood N(y, R) as a
+        # single-component GM. This reproduces the per-component Kalman update and the
+        # N(y; mean_pred, cov_pred + R) weight reweighting, then renormalises. ---
+        likelihood = GaussianMixture(
+            n_components=1,
+            dim=dim,
+            weights=torch.ones(1),
+            means=measurement.reshape(1, dim),
+            covariances=(obs_var * eye).reshape(1, dim, dim),
+        )
+        grown = bayesian_fusion_gmm(predicted, likelihood)
     metadata = {
         "kind": "twin",
         "timestep": 1,
