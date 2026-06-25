@@ -321,6 +321,11 @@ def run_training_without_roll(
         )
         primal_lagrangian_store = cmp_state.compute_primal_lagrangian()
         primal_lagrangian_store.backward()
+        # The covariance path (L @ Lᵀ → divergence) can leave a non-contiguous grad on
+        # the Cholesky factor; LBFGS flattens grads with .view(-1), which rejects those.
+        for p in (prediction_gm.weights, prediction_gm.means, lower_cholesky_raw):
+            if p.grad is not None and not p.grad.is_contiguous():
+                p.grad = p.grad.contiguous()
         assert primal_lagrangian_store.lagrangian is not None
         return primal_lagrangian_store.lagrangian
 

@@ -10,10 +10,9 @@ import torch
 from gmtorch.divergences import l2_divergence
 from gmtorch.optimizer import (
     first_moment_match_soft,
+    sum_to_one_equality_hard,
     sum_to_one_hard,
-    sum_to_one_soft,
     weights_positive_hard,
-    weights_positive_soft,
 )
 from src.training import TrainingConfig, run_training_without_roll
 from tests.utils import make_diagonal_gmm
@@ -100,13 +99,9 @@ def test_separated_clusters_components_split() -> None:
         variances=[[0.5], [0.5], [0.5], [0.5]],
     )
     prediction_gm = make_diagonal_gmm(
-        weights=[0.5, 0.5], means=[[-2.5], [2.5]], variances=[[1.0], [1.0]]
+        weights=[0.5, 0.5], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]]
     )
-    # soft = {
-    #     "sum_one": sum_to_one_soft(weight=1.0),
-    #     "positive": weights_positive_soft(weight=1.0),
-    # }
-    hard = {"sum_one": sum_to_one_hard(), "positive": weights_positive_hard(k=2)}
+    hard = {"sum_one": sum_to_one_equality_hard(), "positive": weights_positive_hard(k=2)}
 
     history = run_training_without_roll(
         prediction_gm,

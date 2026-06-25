@@ -1,6 +1,6 @@
 import torch
 
-a = torch.tensor.rand(2, 3)
+a = torch.rand(2, 2) + torch.rand(2, 2).T + 2 * torch.eye(2)
 print(a)
 
 b = torch.linalg.cholesky(a)
