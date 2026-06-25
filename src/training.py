@@ -114,9 +114,11 @@ def run_training(
 ) -> TrainingHistory:
     """Run gradient-descent training to minimise ``loss_fn(prediction_gm, target_gm)``.
 
-    Optimises the weights and means of ``prediction_gm`` in-place. Hard constraints
-    are enforced via Cooper Lagrange multipliers; soft constraints are added as
-    penalty terms to the primal loss.
+    Optimises the weights, means and covariances of ``prediction_gm`` in-place. The
+    covariances are reparametrised by a lower-Cholesky factor ``L`` (so the loss is a
+    function of ``L @ Lᵀ``, keeping the matrices positive-definite); ``L`` is the
+    quantity Adam actually updates. Hard constraints are enforced via Cooper Lagrange
+    multipliers; soft constraints are added as penalty terms to the primal loss.
 
     Constraint violation magnitudes are recorded automatically at every step:
     hard constraints store the sum of positive (violated) constraint values,
@@ -131,16 +133,21 @@ def run_training(
         formulation_type=formulation_type,
         penalty_init=config.penalty_coefficient,
     )
+    train_cov = prediction_gm.covariances.requires_grad
     lower_cholesky_raw = (
         (
             torch.linalg.cholesky(prediction_gm.covariances)
             + SIGMA * torch.eye(prediction_gm.dim)
         )
         .detach()
-        .requires_grad_(True)
+        .requires_grad_(train_cov)
     )  # [n_components, dim, dim]
     primal_optimizer = torch.optim.Adam(
-        [prediction_gm.weights, prediction_gm.means, lower_cholesky_raw],
+        [
+            p
+            for p in (prediction_gm.weights, prediction_gm.means, lower_cholesky_raw)
+            if p.requires_grad
+        ],
         lr=config.lr_primal,
     )
     divergence_history: list[float] = []
@@ -159,6 +166,11 @@ def run_training(
         )
         for _ in range(config.n_steps):
             constrained_optimizer.zero_grad()
+            # Reconnect the loss to the trainable Cholesky factor: rebuild the
+            # covariances from L each step so grads flow loss -> covariances -> L.
+            prediction_gm.covariances = (
+                lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+            )
             roll_out = constrained_optimizer.roll(
                 compute_cmp_state_kwargs={
                     "inputs": prediction_gm,
@@ -181,6 +193,11 @@ def run_training(
     else:
         for _ in range(config.n_steps):
             primal_optimizer.zero_grad()
+            # Reconnect the loss to the trainable Cholesky factor: rebuild the
+            # covariances from L each step so grads flow loss -> covariances -> L.
+            prediction_gm.covariances = (
+                lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+            )
             state = cmp.compute_cmp_state(
                 inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
             )
@@ -199,10 +216,11 @@ def run_training(
                     constraint_history,
                 )
 
-    with torch.no_grad():
-        prediction_gm.covariances.copy_(
-            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
-        )
+    prediction_gm.covariances = (
+        (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
+        .detach()
+        .requires_grad_(train_cov)
+    )
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
@@ -252,19 +270,25 @@ def run_training_without_roll(
         formulation_type=formulation_type,
         penalty_init=config.penalty_coefficient,
     )
+    train_cov = prediction_gm.covariances.requires_grad
     lower_cholesky_raw = (
         (
             torch.linalg.cholesky(prediction_gm.covariances)
             + SIGMA * torch.eye(prediction_gm.dim)
         )
         .detach()
-        .requires_grad_(True)
+        .requires_grad_(train_cov)
     )
     primal_optimizer = torch.optim.LBFGS(
-        [prediction_gm.weights, prediction_gm.means, lower_cholesky_raw],
+        [
+            p
+            for p in (prediction_gm.weights, prediction_gm.means, lower_cholesky_raw)
+            if p.requires_grad
+        ],
         lr=config.lr_primal,
         max_iter=config.max_iter,
         history_size=config.history_size,
+        line_search_fn="strong_wolfe",
     )
     dual_optimizer = (
         torch.optim.Adam(cmp.dual_parameters(), lr=config.lr_dual, maximize=True)
@@ -287,6 +311,11 @@ def run_training_without_roll(
         ``f(x).clone()``, so this same closure also drives the unconstrained case.
         """
         primal_optimizer.zero_grad(set_to_none=True)
+        # Rebuild the covariances from the trial Cholesky factor on every closure
+        # evaluation so the primal Lagrangian depends on (and back-props into) L.
+        prediction_gm.covariances = (
+            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+        )
         cmp_state = cmp.compute_cmp_state(
             inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
         )
@@ -303,6 +332,9 @@ def run_training_without_roll(
         primal_optimizer.step(closure)
 
         # --- Dual phase: one ascent step on λ using the violations at the new x. ---
+        prediction_gm.covariances = (
+            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+        )
         cmp_state = cmp.compute_cmp_state(
             inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
         )
@@ -327,10 +359,11 @@ def run_training_without_roll(
                 constraint_history,
             )
 
-    with torch.no_grad():
-        prediction_gm.covariances.copy_(
-            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
-        )
+    prediction_gm.covariances = (
+        (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
+        .detach()
+        .requires_grad_(train_cov)
+    )
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
