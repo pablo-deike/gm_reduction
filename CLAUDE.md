@@ -49,6 +49,14 @@ uv run python src/plot_training_results.py
 
 **src/deep_trainings/** - contains deeper training runs (e.g. 1000 steps) for selected constraint types 
 
+**`src/synthetic_data/`** — generators for the *input* ("original") mixtures fed to the GMR pipeline, each carrying the ground-truth moments (`true_mean`, `true_cov`) a moment-preserving reduction is scored against. Reduction/divergence/optimization logic is out of scope here (referenced only as an optional injected hook).
+- `sample.py` — `SyntheticMixture` dataclass (the GM + `true_mean`/`true_cov` from `gm.expectation()`/`gm.covariance()` + free-form `metadata`); `to_dict()` serialises via `extract_gm_params` so it pickles like experiment results.
+- `structured_sampler.py` — `sample_structured_mixture(order, dim, separation, anisotropy, weight_imbalance, seed)`, the *controllable* generator with one knob per reducer-stressing property (separation = inter-mean distance in component-std units; anisotropy = covariance condition number; weight_imbalance = Dirichlet concentration, high→uniform/low→few-dominant; order = #components). `generate_structured_grid(entry)` sweeps the manifest grids.
+- `digital_twin.py` — `simulate_twin_step(...)`, the *realistic* generator: one Gaussian-sum-filter update (branch the prior by each regime hypothesis → Kalman predict+update → likelihood-reweight), producing a grown posterior of `prior_order × n_regimes` components plus traceability metadata (timestep, ground-truth state, true regime, measurement). Deliberately a single step, not a stateful loop; takes an optional `reducer` hook applied after the snapshot.
+- `generate.py` — reads `synthetic_manifest.json`, runs both generators, and pickles `{"samples": [s.to_dict()...], "manifest": <entry>, "kind": "structured"|"twin"}` into `data/synthetic/<name>.pkl`. Run: `uv run python src/synthetic_data/generate.py`.
+
+`synthetic_manifest.json` (repo root) holds the sweep grids and sim settings as data. The `synthetic` key in `dirs.json` maps to `data/synthetic/` + `figures/synthetic/`.
+
 **Shared template** (six scripts):
 1. Load `dirs.json` to resolve `SUBDIR`.
 2. Declare top-level constants: `K_TARGET=5`, `K_PRED=2`, `N_STEPS`, `DIMS`, `LOSS_FNS`, `TITLE`, `STEM`, `SUBDIR`.

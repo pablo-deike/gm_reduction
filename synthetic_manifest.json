@@ -1,0 +1,29 @@
+{
+  "structured": {
+    "name": "structured_grid",
+    "dim": [1, 2, 3],
+    "order": [3, 5, 8],
+    "separation": [1.0, 3.0, 6.0],
+    "anisotropy": [1.0, 5.0, 20.0],
+    "weight_imbalance": [50.0, 1.0, 0.1],
+    "seeds": [0, 1, 2]
+  },
+  "twin": {
+    "name": "twin_step",
+    "prior": {
+      "order": 2,
+      "dim": 1,
+      "separation": 3.0,
+      "anisotropy": 1.0,
+      "weight_imbalance": 10.0,
+      "seed": 0
+    },
+    "regimes": [
+      {"name": "nominal",   "drift": 0.0, "process_var": 0.01},
+      {"name": "degrading", "drift": 0.5, "process_var": 0.05},
+      {"name": "fault",     "drift": 2.0, "process_var": 0.20}
+    ],
+    "measurement": {"obs_var": 0.1, "true_regime": "degrading"},
+    "seed": 0
+  }
+}
