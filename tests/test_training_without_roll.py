@@ -36,16 +36,13 @@ def test_same_k_different_starts_converges_to_zero() -> None:
     prediction_gm = make_diagonal_gmm(
         weights=[0.6, 0.4], means=[[0.0], [0.5]], variances=[[0.5], [0.5]]
     )
-    soft = {
-        "sum_one": sum_to_one_soft(weight=1.0),
-        "positive": weights_positive_soft(weight=1.0),
-    }
+    hard = {"sum_one": sum_to_one_hard(), "positive": weights_positive_hard(k=2)}
 
     history = run_training_without_roll(
         prediction_gm,
         target_gm,
         l2_divergence,
-        TrainingConfig(soft_constraints=soft, n_steps=50, lr_primal=1.0),
+        TrainingConfig(hard_constraints=hard, n_steps=50, lr_primal=1.0),
     )
 
     assert history.divergence[-1] < history.divergence[0], "loss did not decrease"
@@ -103,18 +100,19 @@ def test_separated_clusters_components_split() -> None:
         variances=[[0.5], [0.5], [0.5], [0.5]],
     )
     prediction_gm = make_diagonal_gmm(
-        weights=[0.5, 0.5], means=[[-1.0], [1.0]], variances=[[1.0], [1.0]]
+        weights=[0.5, 0.5], means=[[-2.5], [2.5]], variances=[[1.0], [1.0]]
     )
-    soft = {
-        "sum_one": sum_to_one_soft(weight=1.0),
-        "positive": weights_positive_soft(weight=1.0),
-    }
+    # soft = {
+    #     "sum_one": sum_to_one_soft(weight=1.0),
+    #     "positive": weights_positive_soft(weight=1.0),
+    # }
+    hard = {"sum_one": sum_to_one_hard(), "positive": weights_positive_hard(k=2)}
 
     history = run_training_without_roll(
         prediction_gm,
         target_gm,
         l2_divergence,
-        TrainingConfig(soft_constraints=soft, n_steps=50, lr_primal=1.0),
+        TrainingConfig(hard_constraints=hard, n_steps=50, lr_primal=1.0),
     )
 
     assert history.divergence[-1] < history.divergence[0] + OSCILLATION_TOLERANCE, (
@@ -138,12 +136,14 @@ def test_identical_gmms_loss_is_zero() -> None:
         weights=[0.4, 0.6], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]]
     )
 
+    hard = {"sum_one": sum_to_one_hard(), "positive": weights_positive_hard(k=2)}
+
     assert l2_divergence(gmm_a, gmm_b).item() < IDENTICAL_L2_THRESHOLD, (
         "l2 divergence between identical GMMs should be zero"
     )
 
     history = run_training_without_roll(
-        gmm_a, gmm_b, l2_divergence, TrainingConfig(n_steps=100, lr_primal=1.0)
+        gmm_a, gmm_b, l2_divergence, TrainingConfig(hard_constraints=hard, n_steps=100, lr_primal=1.0)
     )
 
     assert all(h < ZERO_STAY_THRESHOLD for h in history.divergence), (
