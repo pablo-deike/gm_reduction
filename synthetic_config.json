@@ -1,0 +1,11 @@
+{
+  "name": "resemblance_grid",
+  "order": [100, 300, 1000],
+  "target_orders": [10, 25, 50],
+  "dim": [2, 3],
+  "weight_imbalance": [0.1, 0.3, 1.0],
+  "separation": [1.0, 3.0, 6.0],
+  "anisotropy": [1.0, 5.0, 20.0],
+  "scale_range": [0.05, 1.0],
+  "seeds": [0, 1, 2]
+}

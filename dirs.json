@@ -9,5 +9,8 @@
     "constraint_search/divergence",
     "constraint_search/augmented_loss",
 	"constraint_search/lfbgs_solver"
+  ],
+  "data_extra": [
+    "synthetic"
   ]
 }

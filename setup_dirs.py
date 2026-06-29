@@ -14,3 +14,7 @@ for subdir in manifest["experiments"].values():
 for subdir in manifest.get("figures_extra", []):
     (root / "figures" / subdir).mkdir(parents=True, exist_ok=True)
     print(f"  figures/{subdir}/")
+
+for subdir in manifest.get("data_extra", []):
+    (root / "data" / subdir).mkdir(parents=True, exist_ok=True)
+    print(f"  data/{subdir}/")

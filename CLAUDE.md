@@ -71,7 +71,11 @@ uv run python src/plot_training_results.py
 
 **`src/plot_constraint_search_results.py`** — plots results from the constraint-search experiment stored in `data/constraint_search_results.parquet`.
 
-**`tests/`** — integration tests that verify convergence and zero-loss behaviour. Fixtures are built with `tests/utils.make_diagonal_gmm`.
+**`src/synthetic_mixtures.py`** — structured synthetic *original* mixture generator (resemblance, v0): replaces `GaussianMixture.random` noise with mixtures whose shape resembles real mixture sources. Four declared knobs — `weight_imbalance` (Dirichlet `alpha`), `separation`, `anisotropy` (condition number) + `scale_range`, and `order` (N) → `target_order` (L). `sample_synthetic_mixture(...)` builds one valid-by-construction `GaussianMixture` (SPD covariances via QR-rotated logspace eigenvalues); `generate_dataset(config)` sweeps the grid. `SyntheticMixture` carries the GM, its true mean/cov, and a knob-snapshot; `to_dict()` packages it via `extract_gm_params`. Reduction/divergence logic is out of scope here; adversarial cases are deliberately excluded.
+
+**`src/generate_synthetic_mixtures.py`** — reads the root-level `synthetic_config.json` sweep manifest and pickles `{"mixtures": [...], "manifest": ...}` to `data/synthetic/<name>.pkl`. The grid (orders, dims, knob ranges, seeds) lives entirely in `synthetic_config.json`.
+
+**`tests/`** — integration tests that verify convergence and zero-loss behaviour. Fixtures are built with `tests/utils.make_diagonal_gmm`. `tests/test_synthetic_mixtures.py` checks generator validity (SPD, simplex weights), moment correctness, knob monotonicity, and reproducibility.
 
 ## Optimizer and constraints setup
 
@@ -80,7 +84,7 @@ There are certain constraints (weight positivity and sum-to-one) that are almost
 ## Data and output layout
 
 `dirs.json` is the authoritative list of subdirectories under `data/` and `figures/`. Run `setup_dirs.py` to materialise them. Experiment pickle files mirror the `data/<subdir>/` layout into `figures/<subdir>/` for plots.
-Just edit `dirs.json` and run `setup_dirs.py` to add new experiment subdirectories.
+Just edit `dirs.json` and run `setup_dirs.py` to add new experiment subdirectories. The `data_extra` key lists data-only subdirectories (no mirrored `figures/`), e.g. `synthetic` for the generated-mixture dataset.
 
 ## Key dependencies
 
