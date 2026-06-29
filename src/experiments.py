@@ -1,0 +1,200 @@
+"""Declarative experiment registry for GM-reduction runs.
+
+Experiments are defined as data in ``experiments.yaml`` (project root). This
+module turns that data into the objects the training pipeline already consumes:
+a ``make_config(dim)`` factory plus the loss/solver callables. The constraint
+*vocabulary* lives here (in Python) because the hard constraint builders are
+dimension-dependent (e.g. ``first_moment_match_hard(dim)``), while everything
+that varies between experiments stays declarative in the YAML manifest.
+
+Schema of one manifest entry::
+
+    my_experiment:
+      title: "..."                  # figure suptitle (LaTeX allowed)
+      subdir: k5_to_k2_lagrangian   # key into dirs.json["experiments"]
+      stem: reduction_my_experiment # output pickle stem
+      n_steps: 100
+      loss_fns: [l2, jr2, cs]       # keys into LOSS_FNS
+      solver: adam                  # adam | lbfgs
+      augmented: false              # use_augmented_lagrangian
+      lr_primal: 0.001              # optional, default 1e-3
+      penalty_coefficient: 1.0      # optional, default 1.0
+      dims: [1, 2, 3]               # optional, default [1, 2, 3]
+      constraints:
+        sum_one:      {type: sum_to_one,       kind: hard}
+        positive:     {type: weights_positive, kind: hard}
+        first_moment: {type: first_moment,     kind: soft, lambda: 1.0}
+        # sum_to_one supports an extra `equality: true` for the equality encoding
+
+The dict key of each constraint ("sum_one", "first_moment", ...) becomes the
+constraint name recorded in ``TrainingHistory`` and shown in the violation plots,
+so it is preserved verbatim from the manifest.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from gmtorch.divergences import cs_divergence, jr2_divergence, l2_divergence
+from gmtorch.optimizer import (
+    HardConstraintSpec,
+    SoftConstraintSpec,
+    first_moment_match_hard,
+    first_moment_match_soft,
+    second_moment_match_hard,
+    second_moment_match_soft,
+    sum_to_one_equality_hard,
+    sum_to_one_hard,
+    sum_to_one_soft,
+    weights_positive_hard,
+    weights_positive_soft,
+)
+
+from src.training import (
+    TrainingConfig,
+    TrainingHistory,
+    run_training,
+    run_training_without_roll,
+)
+
+# Defaults shared by every experiment (constant across all original scripts).
+DEFAULT_DIMS: list[int] = [1, 2, 3]
+DEFAULT_K_TARGET: int = 5
+DEFAULT_K_PRED: int = 2
+
+# ---------------------------------------------------------------------------
+# Registries: short manifest keys -> concrete callables
+# ---------------------------------------------------------------------------
+
+LOSS_FNS: dict[str, Callable] = {
+    "l2": l2_divergence,
+    "jr2": jr2_divergence,
+    "cs": cs_divergence,
+}
+
+SOLVERS: dict[str, Callable[..., TrainingHistory]] = {
+    "adam": run_training,
+    "lbfgs": run_training_without_roll,
+}
+
+# Hard constraint builders keyed by constraint `type`. They receive the current
+# `dim`, the predicted component count `k_pred`, and the `equality` flag.
+_HARD_BUILDERS: dict[str, Callable[[int, int, bool], HardConstraintSpec]] = {
+    "sum_to_one": lambda dim, k_pred, equality: (
+        sum_to_one_equality_hard() if equality else sum_to_one_hard()
+    ),
+    "weights_positive": lambda dim, k_pred, equality: weights_positive_hard(k_pred),
+    "first_moment": lambda dim, k_pred, equality: first_moment_match_hard(dim),
+    "second_moment": lambda dim, k_pred, equality: second_moment_match_hard(dim),
+}
+
+# Soft constraint builders keyed by constraint `type`. They receive the penalty
+# weight (`lambda` in the manifest, default 1.0).
+_SOFT_BUILDERS: dict[str, Callable[[float], SoftConstraintSpec]] = {
+    "sum_to_one": sum_to_one_soft,
+    "weights_positive": weights_positive_soft,
+    "first_moment": first_moment_match_soft,
+    "second_moment": second_moment_match_soft,
+}
+
+
+# ---------------------------------------------------------------------------
+# Experiment specification
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ExperimentSpec:
+    """One experiment, parsed from a manifest entry."""
+
+    name: str
+    title: str
+    subdir: str  # key into dirs.json["experiments"]
+    stem: str
+    n_steps: int
+    loss_fns: list[str]
+    constraints: dict[str, dict]
+    solver: str = "adam"
+    augmented: bool = False
+    lr_primal: float = 1e-3
+    penalty_coefficient: float = 1.0
+    dims: list[int] = field(default_factory=lambda: list(DEFAULT_DIMS))
+
+    def __post_init__(self) -> None:
+        if self.solver not in SOLVERS:
+            raise ValueError(
+                f"{self.name!r}: unknown solver {self.solver!r} (have {sorted(SOLVERS)})"
+            )
+        for loss_name in self.loss_fns:
+            if loss_name not in LOSS_FNS:
+                raise ValueError(
+                    f"{self.name!r}: unknown loss {loss_name!r} (have {sorted(LOSS_FNS)})"
+                )
+
+    @property
+    def loss_callables(self) -> list[Callable]:
+        return [LOSS_FNS[name] for name in self.loss_fns]
+
+    @property
+    def run_fn(self) -> Callable[..., TrainingHistory]:
+        return SOLVERS[self.solver]
+
+
+def _build_constraint(entry: dict, dim: int, k_pred: int):
+    """Resolve a single manifest constraint entry into a constraint spec."""
+    ctype = entry["type"]
+    kind = entry["kind"]
+    if kind == "hard":
+        builder = _HARD_BUILDERS.get(ctype)
+        if builder is None:
+            raise ValueError(f"unknown hard constraint type {ctype!r}")
+        return builder(dim, k_pred, entry.get("equality", False))
+    if kind == "soft":
+        builder = _SOFT_BUILDERS.get(ctype)
+        if builder is None:
+            raise ValueError(f"unknown soft constraint type {ctype!r}")
+        return builder(float(entry.get("lambda", 1.0)))
+    raise ValueError(f"constraint kind must be 'hard' or 'soft', got {kind!r}")
+
+
+def make_config_factory(
+    spec: ExperimentSpec, k_pred: int = DEFAULT_K_PRED
+) -> Callable[[int], TrainingConfig]:
+    """Return a ``make_config(dim)`` closure for ``spec`` (as ``run_grid`` expects)."""
+
+    def make_config(dim: int) -> TrainingConfig:
+        hard: dict = {}
+        soft: dict = {}
+        for cname, entry in spec.constraints.items():
+            built = _build_constraint(entry, dim, k_pred)
+            if entry["kind"] == "hard":
+                hard[cname] = built
+            else:
+                soft[cname] = built
+        return TrainingConfig(
+            hard_constraints=hard,
+            soft_constraints=soft,
+            n_steps=spec.n_steps,
+            lr_primal=spec.lr_primal,
+            use_augmented_lagrangian=spec.augmented,
+            penalty_coefficient=spec.penalty_coefficient,
+        )
+
+    return make_config
+
+
+# ---------------------------------------------------------------------------
+# Manifest loading
+# ---------------------------------------------------------------------------
+
+MANIFEST_PATH = Path(__file__).parent.parent / "experiments.yaml"
+
+
+def load_experiments(path: Path = MANIFEST_PATH) -> dict[str, ExperimentSpec]:
+    """Parse the YAML manifest into ``{name: ExperimentSpec}``."""
+    raw = yaml.safe_load(path.read_text()) or {}
+    return {name: ExperimentSpec(name=name, **entry) for name, entry in raw.items()}

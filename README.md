@@ -20,29 +20,52 @@ python setup_dirs.py
 
 ## Running experiments
 
-All scripts live in `src/` and can be run directly with uv
-
-### Individual training experiments
-
-Each script runs a grid of training configurations and saves results to `data/`:
-
-| Script | Description |
-|--------|-------------|
-| `optimizer_training_weights_constraints.py` | Hard weight constraints (sum-to-one, positivity), soft mean matching |
-| `optimizer_training_moments_constraint.py` | Hard/soft moment constraints |
-| `optimizer_training_mean_constraint.py` | Mean-matching constraints |
-| `optimizer_training_augmented_weights_constraints.py` | Augmented Lagrangian formulation |
-| `optimizer_training_l2_regularization.py` | L2 regularisation on weights |
-| `optimizer_training_l2_second_moment_regularization.py` | L2 regularisation on second moments |
-| `optimizer_training_constraint_search.py` | Exhaustive search over all hard/soft constraint combinations |
-
-Run any of them directly:
+Experiments are declared as data in [`experiments.yaml`](experiments.yaml) and run
+by name through a single CLI (`src/run.py`). Each entry sets the constraint mix,
+number of steps, loss functions, solver, and output location; see
+[`src/experiments.py`](src/experiments.py) for the schema and the constraint
+vocabulary.
 
 ```bash
-uv run python src/optimizer_training_weights_constraints.py
+# List every available experiment
+uv run python -m src.run --list
+
+# Run one (or several) by name
+uv run python -m src.run hard_moments
+uv run python -m src.run hard_moments lbfgs_hard_weight
+
+# Run all of them
+uv run python -m src.run --all
+
+# Quick smoke run with overrides (fewer steps / inits / dims)
+uv run python -m src.run hard_moments --n-steps 3 --n-inits 1 --dims 1
 ```
 
-Results are saved as `.pkl` files under `data/k5_to_k2/` (or `data/constraint_search_results.parquet` for the constraint search).
+Each run averages over random initialisations and pickles its results to
+`data/<subdir>/<stem>.pkl` (the `subdir` key is resolved via `dirs.json`).
+
+To add an experiment, append an entry to `experiments.yaml` — no new Python file
+is needed. New constraint *types* go in the registry in `src/experiments.py`.
+
+### Constraint search
+
+The exhaustive sweep over all 16 hard/soft constraint combinations is a separate
+script (it produces a parquet rather than per-experiment pickles):
+
+```bash
+uv run python src/optimizer_training_constraint_search.py
+```
+
+Results land in `data/constraint_search_results.parquet`.
+
+### Toy problems (notebooks)
+
+Interactive 1-D/2-D demos live in [`notebooks/`](notebooks/) and use the helpers
+in [`src/toy.py`](src/toy.py):
+
+```bash
+uv run jupyter lab notebooks/toy_reduction.ipynb
+```
 
 ### Plotting results
 
