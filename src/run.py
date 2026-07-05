@@ -3,7 +3,7 @@
 This single runner replaces the dozen near-identical ``optimizer_training_*.py``
 scripts. Each experiment is a declarative entry in the manifest (see
 ``src/experiments.py`` for the schema); this module resolves it, runs the grid,
-and pickles the results with the schema the plotting scripts expect.
+and writes the results as Parquet via ``src.results_io`` (the schema the plot scripts expect).
 
 Usage::
 
@@ -15,20 +15,22 @@ Usage::
 
 import argparse
 import json
-import pickle
 from pathlib import Path
 
 from src.experiments import (
-    DEFAULT_K_PRED,
-    DEFAULT_K_TARGET,
     ExperimentSpec,
     load_experiments,
     make_config_factory,
 )
-from src.experiment_utils import constraint_kinds_from_config, run_grid
+from src.results_io import save_results
+from src.utils import constraint_kinds_from_config, run_grid
 
 ROOT = Path(__file__).parent.parent
 _DIRS = json.loads((ROOT / "dirs.json").read_text())
+
+# Single source of truth for the component counts (run-level parameters).
+DEFAULT_K_TARGET = 5
+DEFAULT_K_PRED = 2
 
 
 def _resolve_subdir(key: str) -> str:
@@ -51,7 +53,7 @@ def run_experiment(
     dims: list[int] | None = None,
     n_steps: int | None = None,
 ) -> Path:
-    """Run one experiment and pickle its results. Returns the output path."""
+    """Run one experiment and save its results (Parquet). Returns the output path."""
     if n_steps is not None:
         spec.n_steps = n_steps
     run_dims = dims if dims is not None else spec.dims
@@ -68,23 +70,19 @@ def run_experiment(
         n_inits=n_inits,
     )
 
-    data_dir = ROOT / "data" / _resolve_subdir(spec.subdir)
-    data_dir.mkdir(parents=True, exist_ok=True)
-    out_path = data_dir / f"{spec.stem}.pkl"
-    with open(out_path, "wb") as f:
-        pickle.dump(
-            {
-                "results": results,
-                "dims": run_dims,
-                "loss_fns": spec.loss_callables,
-                "title": spec.title,
-                "stem": spec.stem,
-                "constraint_kinds": constraint_kinds_from_config(
-                    make_config(run_dims[0])
-                ),
-            },
-            f,
-        )
+    # Component counts go into the path (k5_to_k2/<method>/) so runs with
+    # different counts never overwrite each other; k_target/k_pred are stored in
+    # the parquet so the plot can compose the "$K=a \to K=b$" title prefix.
+    data_dir = ROOT / "data" / f"k{k_target}_to_k{k_pred}" / _resolve_subdir(spec.subdir)
+    out_path = save_results(
+        data_dir,
+        spec.stem,
+        results=results,
+        title=spec.title,
+        k_target=k_target,
+        k_pred=k_pred,
+        constraint_kinds=constraint_kinds_from_config(make_config(run_dims[0])),
+    )
     print(f"Saved: {out_path}")
     return out_path
 
@@ -119,6 +117,18 @@ def _build_parser(experiments: dict[str, ExperimentSpec]) -> argparse.ArgumentPa
         type=int,
         default=10,
         help="Random initialisations to average over (default 10).",
+    )
+    parser.add_argument(
+        "--k-target",
+        type=int,
+        default=DEFAULT_K_TARGET,
+        help=f"Number of target components (default {DEFAULT_K_TARGET}).",
+    )
+    parser.add_argument(
+        "--k-pred",
+        type=int,
+        default=DEFAULT_K_PRED,
+        help=f"Number of reduced components (default {DEFAULT_K_PRED}).",
     )
     return parser
 
@@ -157,6 +167,8 @@ def main(argv: list[str] | None = None) -> None:
             n_inits=args.n_inits,
             dims=args.dims,
             n_steps=args.n_steps,
+            k_target=args.k_target,
+            k_pred=args.k_pred
         )
 
 

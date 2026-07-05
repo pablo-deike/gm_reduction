@@ -39,10 +39,18 @@ uv run python -m src.run --all
 
 # Quick smoke run with overrides (fewer steps / inits / dims)
 uv run python -m src.run hard_moments --n-steps 3 --n-inits 1 --dims 1
+
+# Reduce a different number of components (default is 5 -> 2)
+uv run python -m src.run hard_moments --k-target 8 --k-pred 3
 ```
 
-Each run averages over random initialisations and pickles its results to
-`data/<subdir>/<stem>.pkl` (the `subdir` key is resolved via `dirs.json`).
+Each run averages over random initialisations and writes its results (Parquet,
+via `src/results_io.py`) to `data/k{k_target}_to_k{k_pred}/<subdir>/<stem>.parquet`
+— the component-count prefix keeps runs with different counts from overwriting
+each other, and the `subdir` (method) key is resolved via `dirs.json`. The
+component counts default to 5 → 2 (set once in `src/run.py`) and are overridden
+with `--k-target`/`--k-pred`. Results are stored as plain tabular data (no pickled
+objects), so they survive code refactors.
 
 To add an experiment, append an entry to `experiments.yaml` — no new Python file
 is needed. New constraint *types* go in the registry in `src/experiments.py`.

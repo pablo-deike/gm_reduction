@@ -1,19 +1,22 @@
 # GM-reduction experiment manifest.
 #
 # Each top-level key is an experiment name (run via `python -m src.run <name>`).
-# `subdir` is a key into dirs.json["experiments"]; outputs go to
-# data/<resolved-subdir>/<stem>.pkl. See src/experiments.py for the full schema
-# and the constraint vocabulary (types: sum_to_one, weights_positive,
-# first_moment, second_moment; kinds: hard / soft; soft takes an optional
-# `lambda`; sum_to_one hard takes an optional `equality: true`).
+# `subdir` is a key into dirs.json["experiments"] (the method); outputs go to
+# data/k{k_target}_to_k{k_pred}/<resolved-subdir>/<stem>.pkl. The component counts
+# come from src/run.py (defaults 5 -> 2, overridable with --k-target/--k-pred).
+# `title` holds only the descriptive part — the "$K=a \to K=b$:" prefix is added
+# at plot time from the counts the run actually used.
+# See src/experiments.py for the full schema and the constraint vocabulary (types:
+# sum_to_one, weights_positive, first_moment, second_moment; kinds: hard / soft;
+# soft takes an optional `lambda`; sum_to_one hard takes an optional `equality: true`).
 #
-# All experiments reduce K=5 -> K=2 over dims [1, 2, 3] with 10 random inits.
+# Experiments sweep dims [1, 2, 3] with 10 random inits.
 
 # --- Lagrangian (Adam) ----------------------------------------------------
 
 soft_weight_mean:
-  title: 'GM Reduction $K=5 \to K=2$: Hard Sum-to-One, Soft Weight Positivity and Mean Matching'
-  subdir: k5_to_k2_lagrangian
+  title: 'Hard Sum-to-One, Soft Weight Positivity and Mean Matching'
+  subdir: lagrangian
   stem: reduction_soft_weight_mean
   n_steps: 1000
   loss_fns: [l2, jr2, cs]
@@ -23,8 +26,8 @@ soft_weight_mean:
     first_moment: {type: first_moment,     kind: soft, lambda: 0.5}
 
 weights_only:
-  title: 'GM Reduction $K=5 \to K=2$: Hard Sum-to-One and Weight Positivity, No Soft Constraints'
-  subdir: k5_to_k2_lagrangian
+  title: 'Hard Sum-to-One and Weight Positivity, No Soft Constraints'
+  subdir: lagrangian
   stem: reduction_only_l2_divergence_only_weights_constraints
   n_steps: 300
   loss_fns: [l2]
@@ -33,8 +36,8 @@ weights_only:
     positive: {type: weights_positive, kind: hard}
 
 hard_mean:
-  title: 'GM Reduction $K=5 \to K=2$: Hard Sum-to-One, Weight Positivity, and First-Moment Constraints'
-  subdir: k5_to_k2_lagrangian
+  title: 'Hard Sum-to-One, Weight Positivity, and First-Moment Constraints'
+  subdir: lagrangian
   stem: reduction_hard_mean
   n_steps: 100
   loss_fns: [l2, jr2, cs]
@@ -44,8 +47,8 @@ hard_mean:
     first_moment: {type: first_moment,     kind: hard}
 
 hard_moments:
-  title: 'GM Reduction $K=5 \to K=2$: Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
-  subdir: k5_to_k2_lagrangian
+  title: 'Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lagrangian
   stem: reduction_hard_moments
   n_steps: 100
   loss_fns: [l2, jr2, cs]
@@ -57,8 +60,8 @@ hard_moments:
     second_moment: {type: second_moment,    kind: hard}
 
 hard_weight_soft_moments:
-  title: 'GM Reduction $K=5 \to K=2$: Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
-  subdir: k5_to_k2_lagrangian
+  title: 'Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
+  subdir: lagrangian
   stem: reduction_hard_weight_soft_moments
   n_steps: 100
   loss_fns: [l2, jr2, cs]
@@ -69,8 +72,8 @@ hard_weight_soft_moments:
     second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
 
 hard_weight_soft_mean:
-  title: 'GM Reduction $K=5 \to K=2$: Hard Sum-to-One and Weight Positivity, Soft Mean Matching'
-  subdir: k5_to_k2_lagrangian
+  title: 'Hard Sum-to-One and Weight Positivity, Soft Mean Matching'
+  subdir: lagrangian
   stem: reduction_hard_weight_soft_mean
   n_steps: 50
   loss_fns: [l2, jr2, cs]
@@ -83,8 +86,8 @@ hard_weight_soft_mean:
 # --- Augmented Lagrangian (Adam) ------------------------------------------
 
 augmented_hard_weight_soft_moments:
-  title: 'GM Reduction $K=5 \to K=2$: Augmented Lagrangian — Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Matching'
-  subdir: k5_to_k2_augmented
+  title: 'Augmented Lagrangian — Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Matching'
+  subdir: augmented
   stem: reduction_augmented_hard_weight_soft_moments
   n_steps: 50
   loss_fns: [l2, jr2, cs]
@@ -100,8 +103,8 @@ augmented_hard_weight_soft_moments:
 # --- Deep training (1000 steps, L2 only) ----------------------------------
 
 deep_all_soft:
-  title: 'GM Reduction $K=5 \to K=2$: — Soft Sum-to-One and Weight Positivity, Mean and Covariance Matching'
-  subdir: k5_to_k2_deep_training_l2
+  title: '— Soft Sum-to-One and Weight Positivity, Mean and Covariance Matching'
+  subdir: deep_training_l2
   stem: reduction_all_soft_moments
   n_steps: 1000
   loss_fns: [l2]
@@ -113,8 +116,8 @@ deep_all_soft:
     second_moment:      {type: second_moment,    kind: soft, lambda: 1.0}
 
 deep_hard_weight_soft_moments:
-  title: 'GM Reduction $K=5 \to K=2$: — Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Matching'
-  subdir: k5_to_k2_deep_training_l2
+  title: '— Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Matching'
+  subdir: deep_training_l2
   stem: reduction_hard_weight_soft_moments_l2
   n_steps: 1000
   loss_fns: [l2]
@@ -126,8 +129,8 @@ deep_hard_weight_soft_moments:
     second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
 
 deep_augmented_hard_weight_soft_moments:
-  title: 'GM Reduction $K=5 \to K=2$: Augmented Lagrangian — Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Matching'
-  subdir: k5_to_k2_deep_training_l2
+  title: 'Augmented Lagrangian — Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Matching'
+  subdir: deep_training_l2
   stem: reduction_augmented_hard_weight_soft_moments_l2
   n_steps: 1000
   loss_fns: [l2]
@@ -142,9 +145,9 @@ deep_augmented_hard_weight_soft_moments:
 
 # --- LBFGS solver (augmented Lagrangian) ----------------------------------
 
-lbfgs_hard_weight:
-  title: 'GM Reduction $K=5 \to K=2$: Augmented Lagrangian — Hard Sum-to-One and Weight Positivity'
-  subdir: k5_to_k2_lbfgs
+lbfgs_hard_weight_l2:
+  title: 'Augmented Lagrangian with $L_2$ divergence. Weights hard constraints'
+  subdir: lbfgs
   stem: reduction_augmented_hard_weight
   n_steps: 50
   loss_fns: [l2]
@@ -156,9 +159,9 @@ lbfgs_hard_weight:
     sum_one:  {type: sum_to_one,       kind: hard}
     positive: {type: weights_positive, kind: hard}
 
-lbfgs_hard_weight_equality:
-  title: 'GM Reduction $K=5 \to K=2$: Augmented Lagrangian — Hard Sum-to-One and Weight Positivity'
-  subdir: k5_to_k2_lbfgs
+lbfgs_hard_weight_equality_l2:
+  title: 'Augmented Lagrangian with $L_2$ divergence. Weights hard constraints'
+  subdir: lbfgs
   stem: reduction_augmented_hard_weight_equality
   n_steps: 50
   loss_fns: [l2]
@@ -170,12 +173,28 @@ lbfgs_hard_weight_equality:
     sum_one:  {type: sum_to_one,       kind: hard, equality: true}
     positive: {type: weights_positive, kind: hard}
 
-lbfgs_hard_weight_soft_moments:
-  title: 'GM Reduction $K=5 \to K=2$: Augmented Lagrangian — Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Matching'
-  subdir: k5_to_k2_lbfgs
+lbfgs_hard_weight_soft_moments_l2:
+  title: 'Augmented Lagrangian with $L_2$ divergence. Weights hard constraints and soft moment matching'
+  subdir: lbfgs
   stem: reduction_augmented_hard_weight_soft_moments
   n_steps: 50
   loss_fns: [l2]
+  solver: lbfgs
+  augmented: true
+  lr_primal: 0.01
+  penalty_coefficient: 1.0
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard, equality: true}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
+    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
+
+lbfgs_hard_weight_soft_moments_cs:
+  title: 'Augmented Lagrangian with Cauchy-Schwarz divergence. Weights hard constraints and soft moment matching'
+  subdir: lbfgs
+  stem: reduction_augmented_hard_weight_soft_moments_cs
+  n_steps: 50
+  loss_fns: [cs]
   solver: lbfgs
   augmented: true
   lr_primal: 0.01

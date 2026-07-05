@@ -1,9 +1,18 @@
-"""Reusable helpers for small, illustrative GM-reduction problems.
+"""Notebook-facing helpers for single, illustrative GM reductions.
 
-These wrap the same training pipeline used by the batch experiments
-(``src.run`` / ``experiments.yaml``) but are aimed at interactive use in
-notebooks: build a toy target, reduce it, and visualise the result in 1-D or
-2-D. Keep heavy/batch sweeps in the manifest; use this module for demos.
+This is the *interactive demo* layer. It exists so the notebooks under
+``notebooks/`` stay thin (cells call these functions instead of embedding logic,
+which keeps them diffable and reviewable). It runs the same training pipeline as
+the batch experiments but serves a different need:
+
+* **one** reduction at a time (not an averaged grid over dims x losses x inits),
+* it visualises the **distributions themselves** — target vs. reduced *density*
+  as a 1-D curve or 2-D contours — which the batch tooling never does.
+
+Contrast with ``utils.py``, the batch *engine*: that module runs
+``run_grid`` sweeps and plots averaged *loss curves*; it has no notion of a single
+example or of density plots. Use the manifest + ``src.run`` for real experiments;
+use this module to eyeball what a reduction actually looks like.
 
 Example
 -------

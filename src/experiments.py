@@ -1,18 +1,33 @@
-"""Declarative experiment registry for GM-reduction runs.
+"""Experiment *catalog*: translate the YAML manifest into runnable objects.
 
-Experiments are defined as data in ``experiments.yaml`` (project root). This
-module turns that data into the objects the training pipeline already consumes:
-a ``make_config(dim)`` factory plus the loss/solver callables. The constraint
-*vocabulary* lives here (in Python) because the hard constraint builders are
-dimension-dependent (e.g. ``first_moment_match_hard(dim)``), while everything
-that varies between experiments stays declarative in the YAML manifest.
+This is the "what experiments exist" layer. It owns the mapping between the
+declarative ``experiments.yaml`` and the concrete callables/config the training
+pipeline consumes, and nothing else:
+
+* the ``LOSS_FNS`` and ``SOLVERS`` registries (manifest strings -> functions),
+* the constraint *vocabulary* (``_HARD_BUILDERS`` / ``_SOFT_BUILDERS``) — kept in
+  Python because the hard builders are dimension/component dependent
+  (e.g. ``first_moment_match_hard(dim)``), which is exactly why the per-experiment
+  knobs live in YAML while the builders live here,
+* the ``ExperimentSpec`` dataclass, ``load_experiments()`` (YAML -> specs), and
+  ``make_config_factory()`` (spec -> ``make_config(dim) -> TrainingConfig``).
+
+Distinct from its two neighbours:
+
+* ``utils.py`` is the *engine* (``run_grid``, averaging, plotting) — it
+  is experiment-agnostic and never reads the manifest.
+* ``run.py`` is the *CLI* that wires the two together: it asks this module to build
+  a config, then hands it to ``utils.run_grid`` and saves the result as Parquet.
+
+To add an experiment, edit ``experiments.yaml``. To add a new constraint *type* or
+loss/solver, extend the registries here.
 
 Schema of one manifest entry::
 
     my_experiment:
       title: "..."                  # figure suptitle (LaTeX allowed)
       subdir: k5_to_k2_lagrangian   # key into dirs.json["experiments"]
-      stem: reduction_my_experiment # output pickle stem
+      stem: reduction_my_experiment # output file stem
       n_steps: 100
       loss_fns: [l2, jr2, cs]       # keys into LOSS_FNS
       solver: adam                  # adam | lbfgs
@@ -61,10 +76,9 @@ from src.training import (
     run_training_without_roll,
 )
 
-# Defaults shared by every experiment (constant across all original scripts).
+# Default dimensions swept by every experiment (constant across all original scripts).
+# The component counts (k_target / k_pred) are run-level parameters and live in src/run.py.
 DEFAULT_DIMS: list[int] = [1, 2, 3]
-DEFAULT_K_TARGET: int = 5
-DEFAULT_K_PRED: int = 2
 
 # ---------------------------------------------------------------------------
 # Registries: short manifest keys -> concrete callables
@@ -112,8 +126,8 @@ class ExperimentSpec:
     """One experiment, parsed from a manifest entry."""
 
     name: str
-    title: str
-    subdir: str  # key into dirs.json["experiments"]
+    title: str  # descriptive part only; the "$K=a \\to K=b$:" prefix is composed at run time
+    subdir: str  # key into dirs.json["experiments"] (the method, e.g. "lagrangian")
     stem: str
     n_steps: int
     loss_fns: list[str]
@@ -162,7 +176,7 @@ def _build_constraint(entry: dict, dim: int, k_pred: int):
 
 
 def make_config_factory(
-    spec: ExperimentSpec, k_pred: int = DEFAULT_K_PRED
+    spec: ExperimentSpec, k_pred: int
 ) -> Callable[[int], TrainingConfig]:
     """Return a ``make_config(dim)`` closure for ``spec`` (as ``run_grid`` expects)."""
 

@@ -1,10 +1,10 @@
 """Plot training results from all reduction experiments saved in data/."""
 
 import argparse
-import pickle
 from pathlib import Path
 
-from src.experiment_utils import plot_all_constraints_grid, plot_loss_grid
+from src.results_io import SUFFIX, load_results
+from src.utils import plot_all_constraints_grid, plot_loss_grid
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 FIGURES_DIR = Path(__file__).parent.parent / "figures"
@@ -25,10 +25,11 @@ args = parser.parse_args()
 filter_subdirs = [Path(s).parts for s in args.subdirs]
 
 
-def _matches(pkl_path: Path) -> bool:
-    rel_parts = pkl_path.parent.relative_to(DATA_DIR).parts
+def _matches(result_path: Path) -> bool:
+    rel_parts = result_path.parent.relative_to(DATA_DIR).parts
+    stem = result_path.name[: -len(SUFFIX)]
     return any(
-        pkl_path.stem == f[-1]
+        stem == f[-1]
         or any(
             rel_parts[i : i + len(f)] == f
             for i in range(len(rel_parts) - len(f) + 1)
@@ -37,16 +38,25 @@ def _matches(pkl_path: Path) -> bool:
     )
 
 
-for pkl_path in sorted(DATA_DIR.glob("**/*.pkl")):
-    if filter_subdirs and not _matches(pkl_path):
+# Experiment bundles live under the component-count prefix (k{target}_to_k{pred}/);
+# globbing there avoids picking up other parquet files (e.g. constraint_search).
+for result_path in sorted(DATA_DIR.glob(f"k*_to_k*/**/*{SUFFIX}")):
+    if filter_subdirs and not _matches(result_path):
         continue
     try:
-        with open(pkl_path, "rb") as f:
-            run = pickle.load(f)
+        run = load_results(result_path)
 
         stem = run["stem"]
+        # The parquet stores the descriptive title plus the component counts; the
+        # "$K=a \to K=b$:" prefix is composed here so it matches the run that
+        # produced the data.
         title = run["title"]
-        out_dir = FIGURES_DIR / pkl_path.parent.relative_to(DATA_DIR)
+        k_target, k_pred = run.get("k_target"), run.get("k_pred")
+        if k_target is not None and k_pred is not None:
+            title = rf"GM Reduction $K={k_target} \to K={k_pred}$: {title}"
+
+        out_dir = FIGURES_DIR / result_path.parent.relative_to(DATA_DIR)
+        out_dir.mkdir(parents=True, exist_ok=True)
 
         plot_loss_grid(
             run["results"],
@@ -66,6 +76,6 @@ for pkl_path in sorted(DATA_DIR.glob("**/*.pkl")):
         print(f"Saved plots for: {stem} → {out_dir}")
     except Exception as e:
         if args.ignore_errors:
-            print(f"Skipping {pkl_path.name}: {e}")
+            print(f"Skipping {result_path.name}: {e}")
             continue
         raise

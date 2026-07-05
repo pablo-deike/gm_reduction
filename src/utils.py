@@ -60,8 +60,9 @@ _CONSTRAINT_VIOLATION_FORMULAS: dict[str, dict[str, str]] = {
 }
 
 
-def _loss_fn_label(loss_fn: Callable) -> str:
-    return _LOSS_FN_DISPLAY_NAMES.get(loss_fn.__name__, loss_fn.__name__)
+def _loss_fn_label(loss_fn: str) -> str:
+    """Display label for a loss-function *name* (e.g. ``"l2_divergence"``)."""
+    return _LOSS_FN_DISPLAY_NAMES.get(loss_fn, loss_fn)
 
 
 def _violation_formula(name: str, kind: str | None) -> str | None:
@@ -160,11 +161,14 @@ def run_grid(
 def plot_loss_grid(
     results: dict[tuple[int, str], TrainingHistory],
     dims: list[int],
-    loss_fns: list[Callable],
+    loss_fns: list[str],
     title: str,
     output_path: str,
 ) -> None:
-    """Plot divergence and augmented loss curves in a (dims x loss_fns) grid."""
+    """Plot divergence and augmented loss curves in a (dims x loss_fns) grid.
+
+    ``loss_fns`` are loss-function *names* (the keys of ``results``).
+    """
     fig, axes = plt.subplots(
         len(dims),
         len(loss_fns),
@@ -174,7 +178,7 @@ def plot_loss_grid(
     for row, dim in enumerate(dims):
         for col, loss_fn in enumerate(loss_fns):
             ax = axes[row, col]
-            history = results[(dim, loss_fn.__name__)]
+            history = results[(dim, loss_fn)]
             ax.plot(history.divergence, label="Divergence")
             # ax.plot(history.augmented_loss, label="Augmented objective", linestyle="--")
             ax.legend(fontsize=8)
@@ -189,7 +193,7 @@ def plot_loss_grid(
 def plot_constraint_violation_grid(
     results: dict[tuple[int, str], TrainingHistory],
     dims: list[int],
-    loss_fns: list[Callable],
+    loss_fns: list[str],
     constraint_name: str,
     ylabel: str,
     title: str,
@@ -215,7 +219,7 @@ def plot_constraint_violation_grid(
     for row, dim in enumerate(dims):
         for col, loss_fn in enumerate(loss_fns):
             ax = axes[row, col]
-            history = results[(dim, loss_fn.__name__)]
+            history = results[(dim, loss_fn)]
             violations = history.constraint_violations.get(constraint_name, [])
             ax.plot(violations)
             ax.axhline(0, color="black", linewidth=0.8, linestyle="--", alpha=0.5)
@@ -230,7 +234,7 @@ def plot_constraint_violation_grid(
 def plot_all_constraints_grid(
     results: dict[tuple[int, str], TrainingHistory],
     dims: list[int],
-    loss_fns: list[Callable],
+    loss_fns: list[str],
     title_prefix: str,
     output_prefix: str,
     ylabels: dict[str, str] | None = None,
