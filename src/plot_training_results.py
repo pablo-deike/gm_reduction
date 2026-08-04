@@ -31,8 +31,7 @@ def _matches(result_path: Path) -> bool:
     return any(
         stem == f[-1]
         or any(
-            rel_parts[i : i + len(f)] == f
-            for i in range(len(rel_parts) - len(f) + 1)
+            rel_parts[i : i + len(f)] == f for i in range(len(rel_parts) - len(f) + 1)
         )
         for f in filter_subdirs
     )

@@ -73,7 +73,9 @@ def run_experiment(
     # Component counts go into the path (k5_to_k2/<method>/) so runs with
     # different counts never overwrite each other; k_target/k_pred are stored in
     # the parquet so the plot can compose the "$K=a \to K=b$" title prefix.
-    data_dir = ROOT / "data" / f"k{k_target}_to_k{k_pred}" / _resolve_subdir(spec.subdir)
+    data_dir = (
+        ROOT / "data" / f"k{k_target}_to_k{k_pred}" / _resolve_subdir(spec.subdir)
+    )
     out_path = save_results(
         data_dir,
         spec.stem,
@@ -168,7 +170,7 @@ def main(argv: list[str] | None = None) -> None:
             dims=args.dims,
             n_steps=args.n_steps,
             k_target=args.k_target,
-            k_pred=args.k_pred
+            k_pred=args.k_pred,
         )
 
 

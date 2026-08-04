@@ -82,9 +82,7 @@ def validate(pkl_path: Path) -> list[str] | None:
         if len(hp.all_final_params) != len(hq.all_final_params):
             errs.append(f"{key} n_final_params")
         else:
-            for i, (pp, pq) in enumerate(
-                zip(hp.all_final_params, hq.all_final_params)
-            ):
+            for i, (pp, pq) in enumerate(zip(hp.all_final_params, hq.all_final_params)):
                 if not _params_equal(pp, pq):
                     errs.append(f"{key} final_params[{i}]")
     return errs
@@ -106,7 +104,9 @@ def main() -> None:
                 print(f"        - {e}")
         else:
             print(f"PASS  {rel}")
-    print(f"\n{checked} bundle(s) checked; {'SOME FAILED' if any_fail else 'all identical'}.")
+    print(
+        f"\n{checked} bundle(s) checked; {'SOME FAILED' if any_fail else 'all identical'}."
+    )
     sys.exit(1 if any_fail else 0)
 
 
