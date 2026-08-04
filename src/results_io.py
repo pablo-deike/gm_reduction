@@ -1,9 +1,4 @@
-"""Read/write experiment results as Parquet (replaces pickle).
-
-Pickle bakes module/class references into the file, so results break when the
-code is restructured (the old ``training`` vs ``src.training`` breakage). This
-stores the same information as **pure data** — no class or function references —
-so results survive any refactor and load in any tool.
+"""Read/write experiment results as Parquet
 
 One Parquet file per experiment, one row per ``(dim, loss_fn)`` — the curves and
 params live in list/struct cells, mirroring the old ``results`` dict:
