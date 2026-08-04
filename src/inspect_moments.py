@@ -1,9 +1,9 @@
-"""Read a training-result .pkl and compare the central moments (overall mean and
-covariance) of the original (target) GM against the reduced (predicted) GM.
+"""Read a training-result parquet and compare the central moments (overall mean
+and covariance) of the original (target) GM against the reduced (predicted) GM.
 
-The .pkl stores *per-component* params for the target (`target_params`) and for
-every random init of the reduced GM (`all_final_params`, one dict per run). We
-aggregate those components into the mixture's overall central moments:
+The parquet stores *per-component* params for the target (`target`) and for every
+random init of the reduced GM (`finals`, one entry per run). We aggregate those
+components into the mixture's overall central moments:
 
     mean  = sum_i w_i mu_i
     cov   = sum_i w_i Sigma_i + sum_i w_i mu_i mu_i^T - mean mean^T
@@ -14,13 +14,15 @@ to sum to 1 first (exactly what the GaussianMixture constructor does). The reduc
 moments are then averaged over the random-init runs.
 
 Usage:
-    uv run python src/inspect_moments.py data/k5_to_k2/lbfgs/reduction_augmented_hard_weight_equality.pkl
+    uv run python src/inspect_moments.py data/k5_to_k2/lbfgs/reduction_augmented_hard_weight_equality.parquet
 """
 
-import pickle
 import sys
+from pathlib import Path
 
 import torch
+
+from src.results_io import load_results
 
 
 def moments(p: dict) -> tuple[torch.Tensor, torch.Tensor]:
@@ -37,14 +39,12 @@ def moments(p: dict) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def main(path: str) -> None:
-    with open(path, "rb") as f:
-        data = pickle.load(f)
+    run = load_results(Path(path))
 
     torch.set_printoptions(precision=4, sci_mode=False)
-    print(f"# {data.get('title', path)}\n")
+    print(f"# {run['title']}\n")
 
-    for key, history in data["results"].items():
-        dim, loss_fn = key
+    for (dim, loss_fn), history in run["results"].items():
         print(f"=== dim={dim}  loss={loss_fn} ===")
 
         tgt_mean, tgt_cov = moments(history.target_params)
@@ -66,5 +66,5 @@ def main(path: str) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: inspect_moments.py <path-to.pkl>")
+        sys.exit("usage: inspect_moments.py <path-to.parquet>")
     main(sys.argv[1])

@@ -1,0 +1,96 @@
+"""Read/write experiment results as Parquet
+
+One Parquet file per experiment, one row per ``(dim, loss_fn)`` — the curves and
+params live in list/struct cells, mirroring the old ``results`` dict:
+
+    stem | title | k_target | k_pred | dim | loss_fn
+        | divergence:     list[f64]                            # whole curve in one cell
+        | augmented_loss: list[f64]
+        | constraints:    list[struct{name, kind, values: list[f64]}]  # per-constraint curve + kind
+        | target:         struct{weights, means, covariances}          # GM being reduced
+        | finals:         list[struct{weights, means, covariances}]    # one per init
+
+Per-constraint data is a *list* of structs (not a struct keyed by name) so an
+experiment with no constraints serialises fine — an empty list is valid Parquet,
+an empty struct is not. ``means`` is a list (length dim) and ``covariances`` a
+nested list (dim x dim); ``weights`` a list (length n_components).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import polars as pl
+
+from src.training import TrainingHistory
+
+SUFFIX = ".parquet"
+
+
+def save_results(
+    data_dir: Path,
+    stem: str,
+    *,
+    results: dict[tuple[int, str], TrainingHistory],
+    title: str,
+    k_target: int,
+    k_pred: int,
+    constraint_kinds: dict[str, str],
+) -> Path:
+    """Write one row per ``(dim, loss_fn)`` to ``<stem>.parquet``. Returns the path."""
+    rows = [
+        {
+            "stem": stem,
+            "title": title,
+            "k_target": k_target,
+            "k_pred": k_pred,
+            "dim": dim,
+            "loss_fn": loss_fn,
+            "divergence": h.divergence,
+            "augmented_loss": h.augmented_loss,
+            "constraints": [
+                {"name": name, "kind": constraint_kinds.get(name), "values": values}
+                for name, values in h.constraint_violations.items()
+            ],
+            "target": h.target_params,
+            "finals": h.all_final_params,
+        }
+        for (dim, loss_fn), h in results.items()
+    ]
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / f"{stem}{SUFFIX}"
+    pl.DataFrame(rows).write_parquet(path)
+    return path
+
+
+def load_results(path: Path) -> dict:
+    """Reconstruct the bundle from ``<stem>.parquet``.
+
+    Returns ``results`` (``(dim, loss_fn) -> TrainingHistory``) plus ``dims``,
+    ``loss_fns`` (names, in original order), ``title``, ``k_target``, ``k_pred``,
+    ``stem`` and ``constraint_kinds`` — everything the plot and moment readers need.
+    """
+    df = pl.read_parquet(path)
+    rows = list(df.iter_rows(named=True))  # structs -> dicts, lists -> lists
+
+    results = {
+        (r["dim"], r["loss_fn"]): TrainingHistory(
+            divergence=r["divergence"],
+            augmented_loss=r["augmented_loss"],
+            constraint_violations={c["name"]: c["values"] for c in r["constraints"]},
+            all_final_params=r["finals"],
+            target_params=r["target"],
+        )
+        for r in rows
+    }
+    first = rows[0]
+    return {
+        "results": results,
+        "dims": sorted({r["dim"] for r in rows}),
+        "loss_fns": list(dict.fromkeys(r["loss_fn"] for r in rows)),  # keep order
+        "title": first["title"],
+        "k_target": first["k_target"],
+        "k_pred": first["k_pred"],
+        "stem": first["stem"],
+        "constraint_kinds": {c["name"]: c["kind"] for c in first["constraints"]},
+    }

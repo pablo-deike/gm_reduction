@@ -28,6 +28,9 @@ data/
 *.ipynb
 .ipynb_checkpoints/
 notebooks/
+# ...but do track versioned demo notebooks under notebooks/
+!notebooks/
+!notebooks/**/*.ipynb
 
 # macOS
 .DS_Store

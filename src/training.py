@@ -38,6 +38,12 @@ class TrainingHistory:
         Target GM parameters in the same format, set by ``run_grid``
         after aggregation so it is available alongside
         ``all_final_params`` for moment comparisons.
+    snapshots
+        Prediction GM parameters captured mid-run, keyed by step index, for
+        the steps requested in ``TrainingConfig.snapshot_steps`` (empty when
+        none were requested). Each value has the same shape as an
+        ``all_final_params`` entry. Used by the interactive demos in
+        ``src.toy`` to visualise how the reduced density evolves.
     """
 
     divergence: list[float]
@@ -45,6 +51,7 @@ class TrainingHistory:
     constraint_violations: dict[str, list[float]] = field(default_factory=dict)
     all_final_params: list[dict] = field(default_factory=list)
     target_params: dict | None = None
+    snapshots: dict[int, dict] = field(default_factory=dict)
 
 
 def extract_gm_params(gm: GaussianMixture) -> dict:
@@ -83,6 +90,8 @@ class TrainingConfig:
         Dictionary mapping constraint names to specifications for hard constraints enforced via Cooper Lagrange multipliers.
     soft_constraints
         Dictionary mapping constraint names to specifications for soft constraints added as penalty terms to the primal loss.
+    snapshot_steps
+        Optional list of step indices at which to record the prediction GM's parameters into ``TrainingHistory.snapshots`` (captured at the start of the step, so index 0 is the initial state). ``None`` records nothing. Used only by the interactive demos.
     n_steps
         Number of training steps to run.
     lr_primal
@@ -97,6 +106,7 @@ class TrainingConfig:
 
     hard_constraints: dict[str, HardConstraintSpec] = field(default_factory=dict)
     soft_constraints: dict[str, SoftConstraintSpec] = field(default_factory=dict)
+    snapshot_steps: list[int] | None = None
     n_steps: int = 100
     lr_primal: float = 1e-3
     lr_dual: float = 1e-2
@@ -156,6 +166,8 @@ def run_training(
         **{name: [] for name in config.hard_constraints},
         **{name: [] for name in config.soft_constraints},
     }
+    snapshot_steps = set(config.snapshot_steps or ())
+    snapshots: dict[int, dict] = {}
 
     if config.hard_constraints:
         dual_optimizer = torch.optim.Adam(
@@ -164,7 +176,9 @@ def run_training(
         constrained_optimizer = cooper.optim.SimultaneousOptimizer(
             primal_optimizers=primal_optimizer, dual_optimizers=dual_optimizer, cmp=cmp
         )
-        for _ in range(config.n_steps):
+        for step in range(config.n_steps):
+            if step in snapshot_steps:
+                snapshots[step] = extract_gm_params(prediction_gm)
             constrained_optimizer.zero_grad()
             # Reconnect the loss to the trainable Cholesky factor: rebuild the
             # covariances from L each step so grads flow loss -> covariances -> L.
@@ -191,7 +205,9 @@ def run_training(
                     constraint_history,
                 )
     else:
-        for _ in range(config.n_steps):
+        for step in range(config.n_steps):
+            if step in snapshot_steps:
+                snapshots[step] = extract_gm_params(prediction_gm)
             primal_optimizer.zero_grad()
             # Reconnect the loss to the trainable Cholesky factor: rebuild the
             # covariances from L each step so grads flow loss -> covariances -> L.
@@ -226,6 +242,7 @@ def run_training(
         augmented_loss=augmented_loss_history,
         constraint_violations=constraint_history,
         all_final_params=[extract_gm_params(prediction_gm)],
+        snapshots=snapshots,
     )
 
 
@@ -302,6 +319,8 @@ def run_training_without_roll(
         **{name: [] for name in config.hard_constraints},
         **{name: [] for name in config.soft_constraints},
     }
+    snapshot_steps = set(config.snapshot_steps or ())
+    snapshots: dict[int, dict] = {}
 
     def closure() -> torch.Tensor:
         """Re-evaluate the primal Lagrangian and its gradient at the current ``x``.
@@ -313,8 +332,8 @@ def run_training_without_roll(
         primal_optimizer.zero_grad(set_to_none=True)
         # Rebuild the covariances from the trial Cholesky factor on every closure
         # evaluation so the primal Lagrangian depends on (and back-props into) L.
-        prediction_gm.covariances = (
-            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+        prediction_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+            -1, -2
         )
         cmp_state = cmp.compute_cmp_state(
             inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
@@ -329,7 +348,9 @@ def run_training_without_roll(
         assert primal_lagrangian_store.lagrangian is not None
         return primal_lagrangian_store.lagrangian
 
-    for _ in range(config.n_steps):
+    for step in range(config.n_steps):
+        if step in snapshot_steps:
+            snapshots[step] = extract_gm_params(prediction_gm)
         # --- Primal phase: λ fixed, LBFGS (partially) minimises L_primal over x. ---
         # The primal objective shifts whenever λ is updated, so the (s, y) curvature
         # pairs from the previous outer step approximate a stale Hessian — reset them.
@@ -337,8 +358,8 @@ def run_training_without_roll(
         primal_optimizer.step(closure)
 
         # --- Dual phase: one ascent step on λ using the violations at the new x. ---
-        prediction_gm.covariances = (
-            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+        prediction_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+            -1, -2
         )
         cmp_state = cmp.compute_cmp_state(
             inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
@@ -374,4 +395,5 @@ def run_training_without_roll(
         augmented_loss=augmented_loss_history,
         constraint_violations=constraint_history,
         all_final_params=[extract_gm_params(prediction_gm)],
+        snapshots=snapshots,
     )

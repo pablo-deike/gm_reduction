@@ -101,7 +101,10 @@ def test_separated_clusters_components_split() -> None:
     prediction_gm = make_diagonal_gmm(
         weights=[0.5, 0.5], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]]
     )
-    hard = {"sum_one": sum_to_one_equality_hard(), "positive": weights_positive_hard(k=2)}
+    hard = {
+        "sum_one": sum_to_one_equality_hard(),
+        "positive": weights_positive_hard(k=2),
+    }
 
     history = run_training_without_roll(
         prediction_gm,
@@ -138,7 +141,10 @@ def test_identical_gmms_loss_is_zero() -> None:
     )
 
     history = run_training_without_roll(
-        gmm_a, gmm_b, l2_divergence, TrainingConfig(hard_constraints=hard, n_steps=100, lr_primal=1.0)
+        gmm_a,
+        gmm_b,
+        l2_divergence,
+        TrainingConfig(hard_constraints=hard, n_steps=100, lr_primal=1.0),
     )
 
     assert all(h < ZERO_STAY_THRESHOLD for h in history.divergence), (

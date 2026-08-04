@@ -17,8 +17,9 @@ over ``w`` is the convex QP
 ``H_p`` is a Gram matrix of Gaussian inner products, hence PSD ⇒ the problem is
 convex and the global optimum is well defined. This test runs the *actual*
 ``run_training`` (Cooper primal–dual, hard simplex constraints) used by the
-``optimizer_training_*`` scripts and asserts it reaches that global optimum, which
-we compute independently with a multi-start SLSQP solver.
+experiments declared in ``experiments.yaml`` (run via ``src.run``) and asserts it
+reaches that global optimum, which we compute independently with a multi-start
+SLSQP solver.
 
 If the primal–dual run does not reach the QP optimum, that is a bug or a tolerance
 issue — not a modelling choice. This check is specific to the L2 case: for CS and
