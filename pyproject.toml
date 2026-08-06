@@ -29,3 +29,6 @@ gmtorch = { path = "../gmtorch/", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools]
+packages = ["src"]

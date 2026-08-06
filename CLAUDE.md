@@ -59,7 +59,23 @@ uv run python src/plot_training_results.py
 
 **`src/inspect_moments.py`** — loads a result `.parquet` and compares the central moments (overall mean/covariance) of the target GM against the reduced GM, averaged over inits. Run as `python src/inspect_moments.py <path-to.parquet>`.
 
-**`src/toy.py` + `notebooks/`** — interactive toy demos. `toy_reduction(...)` builds a random target and reduces it (in-place via `run_training`); `plot_reduction(...)` draws 1-D/2-D target-vs-reduced densities and the loss curve. `notebooks/toy_reduction.ipynb` demonstrates them. (Demo notebooks are un-ignored in `.gitignore`.)
+**`src/reduction/`** — the **classical** reduction algorithms, GMRC and COWA, from Crouse, Willett, Pattipati & Svensson, *A Look At Gaussian Mixture Reduction Algorithms* (FUSION 2011). These are baselines for the gradient-based reduction in `training.py`: `gmrc(target, n_reduced)` and `cowa(target, n_reduced)` each take and return a `GaussianMixture` plus a `J_S` history. Both are one-shot procedures — they are **not** wired into `experiments.yaml` / `src/run.py` and have no `TrainingConfig`. Layout mirrors the paper's sections:
+
+| module | contents |
+| --- | --- |
+| `merge.py` | moment-preserving merge, Eq. (18)–(20) — the only step that preserves global moments |
+| `ise.py` | `gram()` (Eq. 12, dispatching to gmtorch's blocked Gram builders), `j_s` / `j_nn_term` on raw tensors, `nise` (Eq. 17), and `ise` as an alias of `l2_divergence` |
+| `weights.py` | the simplex-constrained weight QP, Eq. (32)–(34), via multi-start scipy SLSQP |
+| `greedy.py` | Runnalls (Eq. 21) and enhanced West (Eq. 22–23, one merge per call) |
+| `kmeans.py` | KL distance Eq. (25) and the Lloyd loop |
+| `refine.py` | analytic ISE gradients Eq. (26), (28)–(31) driven by `torch.optim.LBFGS` |
+| `gmrc.py` / `cowa.py` | Algorithms 1 and 2 |
+| `_params.py` | the raw-tensor ↔ `GaussianMixture` boundary |
+| `demo.py` | notebook helpers (`compare_reductions`, `plot_comparison`, `plot_cowa_history`) |
+
+Two conventions worth knowing before editing: **internals pass raw `(weights, means, covariances)` triples**, because the `GaussianMixture` constructor re-validates (per-component `eigvalsh`, sum-to-one) every intermediate a merge loop produces; mixtures are built only at the public boundary. And **the algorithms minimise ISE, while NISE is the reported metric** — the two can disagree, since NISE also divides by a term refinement moves. The weight QP was lifted here out of `tests/test_convex_l2_qp.py`, which now imports it back.
+
+**`src/toy.py` + `notebooks/`** — interactive toy demos. `toy_reduction(...)` builds a random target and reduces it (in-place via `run_training`); `plot_reduction(...)` draws 1-D/2-D target-vs-reduced densities and the loss curve. `notebooks/toy_reduction.ipynb` demonstrates them, and `notebooks/gmrc_cowa_reduction.ipynb` does the same for `src/reduction/`. (Demo notebooks are un-ignored in `.gitignore`.)
 
 **`src/optimizer_training_constraint_search.py`** — structurally different, kept as its own script. Iterates all 16 combinations of hard/soft for (sum, weights, mean, cov); runs `run_training` directly (not `run_grid`); saves per-combination figures and a single `data/constraint_search_results.parquet` (columns: `combo_code`, `combo_label`, `dim`, `loss_fn`, `step`, `pure_loss_mean`, `aug_loss_mean`).
 
@@ -67,7 +83,7 @@ uv run python src/plot_training_results.py
 
 **`src/plot_constraint_search_results.py`** — plots results from the constraint-search experiment stored in `data/constraint_search_results.parquet`.
 
-**`tests/`** — integration tests that verify convergence and zero-loss behaviour. Fixtures are built with `tests/utils.make_diagonal_gmm`.
+**`tests/`** — integration tests that verify convergence and zero-loss behaviour. Fixtures are built with `tests/utils.make_diagonal_gmm`. `tests/test_reduction.py` covers `src/reduction/`, checking each transcribed formula against an independent oracle (merge vs. brute-force moments, Eq. 25 vs. `torch.distributions.kl_divergence`, the analytic gradients vs. `torch.autograd`).
 
 ## Optimizer and constraints setup
 
