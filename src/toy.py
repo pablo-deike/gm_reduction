@@ -36,6 +36,7 @@ from gmtorch._gaussian_mixture import GaussianMixture
 from gmtorch.divergences import cs_divergence, jr2_divergence, l2_divergence
 from gmtorch.optimizer import sum_to_one_hard, weights_positive_hard
 
+from src import plot_style  # noqa: F401  (registers the thesis font on import)
 from src.training import (
     TrainingConfig,
     TrainingHistory,

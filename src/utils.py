@@ -6,6 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from gmtorch._gaussian_mixture import GaussianMixture
+from src import plot_style  # noqa: F401  (registers the thesis font on import)
 from src.training import (
     TrainingConfig,
     TrainingHistory,
