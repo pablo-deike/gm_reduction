@@ -73,6 +73,7 @@ from src.training import (
     TrainingConfig,
     TrainingHistory,
     run_training,
+    run_training_softmax_without_roll,
     run_training_without_roll,
 )
 
@@ -93,6 +94,7 @@ LOSS_FNS: dict[str, Callable] = {
 SOLVERS: dict[str, Callable[..., TrainingHistory]] = {
     "adam": run_training,
     "lbfgs": run_training_without_roll,
+    "lbfgs_softmax": run_training_softmax_without_roll
 }
 
 # Hard constraint builders keyed by constraint `type`. They receive the current
