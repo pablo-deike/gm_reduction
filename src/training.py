@@ -449,10 +449,19 @@ def run_training_softmax_without_roll(
         .detach()
         .requires_grad_(train_cov)
     )
+    # Softmax reparametrization: weights are the image of an unconstrained
+    # ``weights_raw`` under softmax, so they lie on the simplex by construction and
+    # need no sum-to-one / positivity hard constraints (see the experiment's
+    # constraints map, which omits both).
+    train_weights = prediction_gm.weights.requires_grad
+    smax_predict = Softmax(dim=0)
+    weights_raw = (
+        torch.log(prediction_gm.weights).detach().requires_grad_(train_weights)
+    )
     primal_optimizer = torch.optim.LBFGS(
         [
             p
-            for p in (prediction_gm.weights, prediction_gm.means, lower_cholesky_raw)
+            for p in (weights_raw, prediction_gm.means, lower_cholesky_raw)
             if p.requires_grad
         ],
         lr=config.lr_primal,
@@ -465,10 +474,6 @@ def run_training_softmax_without_roll(
         if config.hard_constraints
         else None
     )
-
-    # softmax regularization
-    smax_predict = Softmax(dim=prediction_gm.dim)
-    smax_target = Softmax(dim=target_gm.dim)
 
     divergence_history: list[float] = []
     augmented_loss_history: list[float] = []
@@ -487,19 +492,21 @@ def run_training_softmax_without_roll(
         ``f(x).clone()``, so this same closure also drives the unconstrained case.
         """
         primal_optimizer.zero_grad(set_to_none=True)
-        # Rebuild the covariances from the trial Cholesky factor on every closure
-        # evaluation so the primal Lagrangian depends on (and back-props into) L.
+        # Rebuild the covariances from the trial Cholesky factor and the weights from
+        # the trial raw logits on every closure evaluation so the primal Lagrangian
+        # depends on (and back-props into) L and weights_raw.
         prediction_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
             -1, -2
         )
+        prediction_gm.weights = smax_predict(weights_raw)
         cmp_state = cmp.compute_cmp_state(
             inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
         )
         primal_lagrangian_store = cmp_state.compute_primal_lagrangian()
         primal_lagrangian_store.backward()
-        # The covariance path (L @ Lᵀ → divergence) can leave a non-contiguous grad on
-        # the Cholesky factor; LBFGS flattens grads with .view(-1), which rejects those.
-        for p in (prediction_gm.weights, prediction_gm.means, lower_cholesky_raw):
+        # The covariance/weight paths (L @ Lᵀ / softmax → divergence) can leave a
+        # non-contiguous grad; LBFGS flattens grads with .view(-1), which rejects those.
+        for p in (weights_raw, prediction_gm.means, lower_cholesky_raw):
             if p.grad is not None and not p.grad.is_contiguous():
                 p.grad = p.grad.contiguous()
         assert primal_lagrangian_store.lagrangian is not None
@@ -518,6 +525,7 @@ def run_training_softmax_without_roll(
         prediction_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
             -1, -2
         )
+        prediction_gm.weights = smax_predict(weights_raw)
         cmp_state = cmp.compute_cmp_state(
             inputs=prediction_gm, targets=target_gm, loss_fn=loss_fn
         )
@@ -532,7 +540,6 @@ def run_training_softmax_without_roll(
 
         assert cmp_state.loss is not None
         augmented_loss_history.append(cmp_state.loss.item())
-        smax_predict(prediction_gm.weights)
         with torch.no_grad():
             divergence_history.append(loss_fn(prediction_gm, target_gm).item())
             _record_violations(
@@ -548,6 +555,9 @@ def run_training_softmax_without_roll(
         (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
         .detach()
         .requires_grad_(train_cov)
+    )
+    prediction_gm.weights = (
+        smax_predict(weights_raw).detach().requires_grad_(train_weights)
     )
     return TrainingHistory(
         divergence=divergence_history,

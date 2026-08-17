@@ -123,18 +123,24 @@ def plot_metric_bars(
     ylabel: str,
     title: str = "",
     log: bool = True,
+    errors: Mapping[str, float] | None = None,
     ax=None,
 ):
     """Bar chart of one number per method, sorted best (lowest) first.
 
     ``log=True`` by default because reduction errors routinely span decades, and a
     linear axis then shows a single bar and a row of slivers.
+
+    ``errors``, if given, draws a symmetric error bar per method (e.g. the
+    standard deviation across random targets/initialisations) — missing entries
+    default to 0.
     """
     ordered = dict(sorted(values.items(), key=lambda item: item[1]))
     if ax is None:
         _, ax = plt.subplots(figsize=(1.6 * len(ordered) + 2, 4))
 
-    bars = ax.bar(list(ordered), list(ordered.values()))
+    yerr = [errors.get(k, 0.0) for k in ordered] if errors is not None else None
+    bars = ax.bar(list(ordered), list(ordered.values()), yerr=yerr, capsize=4)
     if log:
         ax.set_yscale("log")
     ax.bar_label(bars, fmt="%.2e", padding=2, fontsize=8)
