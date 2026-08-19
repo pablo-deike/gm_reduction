@@ -3,6 +3,8 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import polars as pl
 
+from src import plot_style  # noqa: F401  (registers the thesis font on import)
+
 DATA_DIR = Path(__file__).parent.parent / "data"
 FIGURES_DIR = Path(__file__).parent.parent / "figures"
 PARQUET_PATH = DATA_DIR / "constraint_search_results.parquet"

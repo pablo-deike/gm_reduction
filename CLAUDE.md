@@ -4,15 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Maintenance
 
-Whenever the architecture changes — new experiment scripts, new modules, changes to the training loop interface, new constraint types, or changes to the data/figures layout — update this file to reflect the new state before finishing the task.
+Whenever the architecture changes — new experiment scripts, new modules, changes to the training loop interface, new constraint types, or changes to the data/figures layout — update this file to reflect the new state before finishing the task. Keep it a specification of the current state: no changelog, no rationale for past decisions.
 
 ## Project overview
 
 Research code for **Gaussian Mixture (GM) reduction** — compressing a large GM into a smaller one by minimising a divergence, optionally subject to moment-matching constraints. This is a master's thesis project at KIT.
 It defines different training loops for reducing the number of components in an objective GM, and measuring the effect of this reduction via different divergences.
-Each script defines a different experiment where we sweep over different dimensions and divergences, and use different constraints on each of the scripts.
+Experiments are declared as data in `experiments.yaml` and run by name through a single CLI (`src/run.py`); each sweeps over dimensions and divergences with a different constraint mix.
 The main goal is to understand the effect of constraints and obtain the best possible reduction results.
 The measure of the correctness of results can be done in terms of divergence, information theoretic measure, and conservation of central moments.
+
+Two families of reduction coexist: the **gradient-based** constrained training (`src/training.py`, driven by `experiments.yaml`) and the **classical** merge-based algorithms (`src/reduction/`).
 
 The project depends on a local sibling package `gmtorch` (at `../gmtorch/`) which provides the `GaussianMixture` class, divergence functions, and the `GmOptimizer` / constraint specs. The package is installed as an editable dependency via `uv`.
 
@@ -32,8 +34,12 @@ uv run pytest
 # Run a single test
 uv run pytest tests/test_training.py::test_same_k_different_starts_converges_to_zero
 
-# Run an experiment script (scripts import from src/ directly, not as a package)
-uv run python src/optimizer_training_weights_constraints.py
+# List / run experiments declared in experiments.yaml
+uv run python -m src.run --list
+uv run python -m src.run hard_moments            # one or more names
+uv run python -m src.run --all                   # everything
+uv run python -m src.run hard_moments --n-steps 3 --n-inits 1   # quick smoke run
+uv run python -m src.run hard_moments --k-target 8 --k-pred 3   # different component counts
 
 # Plot results from all saved experiment runs
 uv run python src/plot_training_results.py
@@ -41,45 +47,53 @@ uv run python src/plot_training_results.py
 
 ## Architecture
 
-**`src/training.py`** — core training loop. `run_training` uses Adam + Cooper's constrained optimisation; `run_training_without_roll` uses LBFGS for the primal step. Both accept a `TrainingConfig` (hard/soft constraints, learning rates, steps) and return a `TrainingHistory` (divergence, augmented loss, per-constraint violations per step).
+**`src/training.py`** — core training loop. `run_training` uses Adam + Cooper's constrained optimisation; `run_training_without_roll` uses LBFGS for the primal step. Both accept a `TrainingConfig` (hard/soft constraints, learning rates, steps) and return a `TrainingHistory` (divergence, augmented loss, per-constraint violations per step). Both optimise the prediction GM **in place**, reparametrising covariances as `Σ = L Lᵀ`.
 
-**`src/experiment_utils.py`** — shared helpers used by all experiment scripts: `run_grid` sweeps over `(dim, loss_fn)` pairs with multiple random initialisations and averages `TrainingHistory`; `plot_loss_grid` and `plot_all_constraints_grid` generate the standard figures; `constraint_kinds_from_config` maps each constraint name to `"hard"`/`"soft"`. Constraint-violation plot titles show the LaTeX formula for the recorded violation (from `_CONSTRAINT_VIOLATION_FORMULAS`), choosing the hard or soft form via the `constraint_kinds` passed in (hard records an L1/relu magnitude, soft records the squared penalty).
+**`src/utils.py`** — shared helpers: `run_grid` sweeps over `(dim, loss_fn)` pairs with multiple random initialisations and averages `TrainingHistory`; `plot_loss_grid` and `plot_all_constraints_grid` generate the standard figures; `constraint_kinds_from_config` maps each constraint name to `"hard"`/`"soft"`. Constraint-violation plot titles show the LaTeX formula for the recorded violation (from `_CONSTRAINT_VIOLATION_FORMULAS`), choosing the hard or soft form via the `constraint_kinds` passed in (hard records an L1/relu magnitude, soft records the squared penalty).
 
-**`src/optimizer_training_*.py`** — individual experiment scripts. All reduce K=5→K=2 over `DIMS=[1,2,3]` and `LOSS_FNS=[l2, jr2, cs]`. Six scripts share a fixed template; one (`constraint_search`) is structurally different.
+**`experiments.yaml`** (project root) — the experiment manifest. Each top-level key is an experiment name; the entry declares `title` (the **descriptive part only** — the `$K=a \to K=b$:` prefix is composed at plot time from the run's component counts), `subdir` (a key into `dirs.json["experiments"]`, i.e. the *method* such as `lagrangian`/`lbfgs`), `stem`, `n_steps`, `loss_fns` (keys into the loss registry: `l2`/`jr2`/`cs`), `solver` (`adam`/`lbfgs`), optional `augmented`/`lr_primal`/`penalty_coefficient`/`dims`, and a `constraints` map. The component counts (`k_target`/`k_pred`) are **not** per-experiment — they are run-level parameters defined once in `src/run.py` (defaults 5 → 2, overridable with `--k-target`/`--k-pred`). Each constraint entry is `{type, kind, …}` where `type` ∈ {`sum_to_one`, `weights_positive`, `first_moment`, `second_moment`}, `kind` ∈ {`hard`, `soft`}; soft constraints take an optional `lambda` (default 1.0) and `sum_to_one` hard takes an optional `equality: true`. The constraint dict key (e.g. `sum_one`) is the name recorded in `TrainingHistory` and shown in violation plots. **To add an experiment, append a manifest entry — no new Python file.**
 
-**src/deep_trainings/** - contains deeper training runs (e.g. 1000 steps) for selected constraint types 
+**`src/experiments.py`** — turns manifest data into pipeline objects. Holds the `LOSS_FNS` and `SOLVERS` registries, the constraint *vocabulary* (`_HARD_BUILDERS`/`_SOFT_BUILDERS`, where the hard builders are dim-/k_pred-dependent), the `ExperimentSpec` dataclass, `load_experiments(yaml)`, and `make_config_factory(spec, k_pred)` which returns the `make_config(dim) -> TrainingConfig` closure. New constraint *types* are added here.
 
-**`src/synthetic_data/`** — generators for the *input* ("original") mixtures fed to the GMR pipeline, each carrying the ground-truth moments (`true_mean`, `true_cov`) a moment-preserving reduction is scored against. Reduction/divergence/optimization logic is out of scope here (referenced only as an optional injected hook).
-- `sample.py` — `SyntheticMixture` dataclass (the GM + `true_mean`/`true_cov` from `gm.expectation()`/`gm.covariance()` + free-form `metadata`); `to_dict()` serialises via `extract_gm_params` so it pickles like experiment results.
-- `structured_sampler.py` — `sample_structured_mixture(order, dim, separation, anisotropy, weight_imbalance, seed)`, the *controllable* generator with one knob per reducer-stressing property (separation = inter-mean distance in component-std units; anisotropy = covariance condition number; weight_imbalance = Dirichlet concentration, high→uniform/low→few-dominant; order = #components). `generate_structured_grid(entry)` sweeps the manifest grids.
-- `digital_twin.py` — `simulate_twin_step(...)`, the *realistic* generator: one Gaussian-sum-filter update (branch the prior by each regime hypothesis → Kalman predict+update → likelihood-reweight), producing a grown posterior of `prior_order × n_regimes` components plus traceability metadata (timestep, ground-truth state, true regime, measurement). Deliberately a single step, not a stateful loop; takes an optional `reducer` hook applied after the snapshot.
-- `generate.py` — reads `synthetic_manifest.json`, runs both generators, and pickles `{"samples": [s.to_dict()...], "manifest": <entry>, "kind": "structured"|"twin"}` into `data/synthetic/<name>.pkl`. Run: `uv run python src/synthetic_data/generate.py`.
+**`src/run.py`** — the CLI runner (`python -m src.run`). `--list`, one-or-more names, or `--all`; optional `--n-steps`/`--dims`/`--n-inits`/`--k-target`/`--k-pred` overrides. Holds the single source of truth for the component counts (`DEFAULT_K_TARGET = 5`, `DEFAULT_K_PRED = 2`). For each experiment it resolves the *method* subdir via `dirs.json`, calls `run_grid(dims, loss_callables, make_config, k_target, k_pred, fn_run=solver)`, and writes the results via `results_io.save_results` to `data/k{k_target}_to_k{k_pred}/<subdir>/<stem>.parquet`.
 
-`synthetic_manifest.json` (repo root) holds the sweep grids and sim settings as data. The `synthetic` key in `dirs.json` maps to `data/synthetic/` + `figures/synthetic/`.
+**`src/results_io.py`** — reads/writes result bundles as Parquet. `save_results`/`load_results` store one row per `(dim, loss_fn)` with list/struct cells (`divergence`, `augmented_loss`, a `constraints` list of `{name, kind, values}`, `target`, and `finals`) plus `stem`/`title`/`k_target`/`k_pred` — pure data, no class references.
 
-**Shared template** (six scripts):
-1. Load `dirs.json` to resolve `SUBDIR`.
-2. Declare top-level constants: `K_TARGET=5`, `K_PRED=2`, `N_STEPS`, `DIMS`, `LOSS_FNS`, `TITLE`, `STEM`, `SUBDIR`.
-3. Define `make_config(dim) -> TrainingConfig` — the only thing that varies between scripts.
-4. Call `run_grid(DIMS, LOSS_FNS, make_config, k_target=K_TARGET, k_pred=K_PRED)`.
-5. Pickle `{"results", "dims", "loss_fns", "title", "stem", "constraint_kinds"}` to `data/<SUBDIR>/<STEM>.pkl` (`constraint_kinds` comes from `constraint_kinds_from_config(make_config(DIMS[0]))` and drives the violation-formula titles; pickles missing it fall back to the hard formula).
+**`src/inspect_moments.py`** — loads a result `.parquet` and compares the central moments (overall mean/covariance) of the target GM against the reduced GM, averaged over inits. Run as `python src/inspect_moments.py <path-to.parquet>`.
 
-| Script suffix | STEM | SUBDIR key | N_STEPS | Constraint mix |
-|---|---|---|---|---|
-| `weights_constraints` | `reduction_hard_weight_soft_mean` | `k5_to_k2_lagrangian` | 50 | Hard sum+weights; soft mean |
-| `augmented_weights_constraints` | `reduction_augmented_hard_weight_soft_moments` | `k5_to_k2_augmented` | 50 | Hard sum+weights; soft mean+cov; **augmented Lagrangian** |
-| `l2_regularization` | `reduction_soft_weight_mean` | `k5_to_k2_lagrangian` | 1000 | Hard sum; soft weights+mean |
-| `l2_second_moment_regularization` | `reduction_hard_weight_soft_moments` | `k5_to_k2_lagrangian` | 100 | Hard sum+weights; soft mean+cov |
-| `mean_constraint` | `reduction_hard_mean` | `k5_to_k2_lagrangian` | 100 | Hard sum+weights+mean |
-| `moments_constraint` | `reduction_hard_moments` | `k5_to_k2_lagrangian` | 100 | Hard sum+weights+mean+cov |
+**`src/reduction/`** — the **classical** reduction algorithms, GMRC and COWA, from Crouse, Willett, Pattipati & Svensson, *A Look At Gaussian Mixture Reduction Algorithms* (FUSION 2011). `gmrc(target, n_reduced)` and `cowa(target, n_reduced)` each take and return a `GaussianMixture` plus a `J_S` history. They are one-shot procedures: not wired into `experiments.yaml` / `src/run.py`, and they take no `TrainingConfig`. Layout mirrors the paper's sections:
 
-**`optimizer_training_constraint_search.py`** — structurally different. Iterates all 16 combinations of hard/soft for (sum, weights, mean, cov); runs `run_training` directly (not `run_grid`); saves per-combination figures and a single `data/constraint_search_results.parquet` (columns: `combo_code`, `combo_label`, `dim`, `loss_fn`, `step`, `pure_loss_mean`, `aug_loss_mean`). No `STEM`/`SUBDIR` constants.
+| module | contents |
+| --- | --- |
+| `merge.py` | moment-preserving merge, Eq. (18)–(20) — the only step that preserves global moments |
+| `ise.py` | `gram()` (Eq. 12, dispatching to gmtorch's blocked Gram builders), `j_s` / `j_nn_term` on raw tensors, `nise` (Eq. 17), and `ise` as an alias of `l2_divergence` |
+| `weights.py` | the simplex-constrained weight QP, Eq. (32)–(34), via multi-start scipy SLSQP; also imported by `tests/test_convex_l2_qp.py` |
+| `greedy.py` | Runnalls (Eq. 21) and enhanced West (Eq. 22–23, one merge per call) |
+| `kmeans.py` | KL distance Eq. (25) and the Lloyd loop |
+| `refine.py` | analytic ISE gradients Eq. (26), (28)–(31) driven by `torch.optim.LBFGS` |
+| `gmrc.py` / `cowa.py` | Algorithms 1 and 2 |
+| `_params.py` | the raw-tensor ↔ `GaussianMixture` boundary |
 
-**`src/plot_training_results.py`** — standalone script that loads every `.pkl` under `data/` and regenerates all figures into the mirrored `figures/` tree. It has additional flags that allow you to select a subdirectory or ignore all the files with errors 
+Two rules when editing this package:
+
+- **Internals pass raw `(weights, means, covariances)` triples.** The `GaussianMixture` constructor re-validates every mixture (per-component `eigvalsh`, sum-to-one), which a merge loop's intermediates need not satisfy. Build mixtures only at the public boundary.
+- **The algorithms minimise ISE; NISE is only the reported metric.** The two can move in opposite directions, so compare methods on `j_s`.
+
+**`src/reduction_plots.py`** — algorithm-agnostic plots for comparing finished reductions: `plot_densities(target, {label: gm})`, `plot_metric_bars({label: value})`, `plot_convergence({label: curve}, references={label: value})`. **Running and plotting are separate**: callers invoke the algorithms directly (`gmrc`/`cowa`/`runnalls_reduce` from `src.reduction`, `run_training`/`run_training_without_roll` from `src.training`) and pass the results in as plain dicts, so a new reduction method needs no change here and no runner wrapper.
+
+**`src/toy.py` + `notebooks/`** — interactive toy demos. `toy_reduction(...)` builds a random target and reduces it (in-place via `run_training`); `plot_reduction(...)` draws 1-D/2-D target-vs-reduced densities and the loss curve; `make_demo_target(...)` builds a clearly multimodal target. Notebooks: `toy_reduction.ipynb` (gradient training), `gmrc_cowa_reduction.ipynb` (the classical algorithms), `reduction_method_comparison.ipynb` (classical vs. gradient descent — ISE/NISE, weight-constraint violation, and first/second-central-moment violation; each configuration is kept under its own name via `run_all(...)` so earlier results stay referenceable), `information_reduction.ipynb`. (Demo notebooks are un-ignored in `.gitignore`.)
+
+**`src/optimizer_training_constraint_search.py`** — its own script. Iterates all 16 combinations of hard/soft for (sum, weights, mean, cov); runs `run_training` directly (not `run_grid`); saves per-combination figures and a single `data/constraint_search_results.parquet` (columns: `combo_code`, `combo_label`, `dim`, `loss_fn`, `step`, `pure_loss_mean`, `aug_loss_mean`).
+
+**`src/plot_training_results.py`** — standalone script that loads every `data/k*_to_k*/**/*.parquet` and regenerates all figures into the mirrored `figures/` tree. Flags allow selecting a subdirectory or skipping files that error.
 
 **`src/plot_constraint_search_results.py`** — plots results from the constraint-search experiment stored in `data/constraint_search_results.parquet`.
 
-**`tests/`** — integration tests that verify convergence and zero-loss behaviour. Fixtures are built with `tests/utils.make_diagonal_gmm`.
+**`src/run_reduction_comparison.py`** (`python -m src.run_reduction_comparison`) — generates the classical-vs-gradient comparison dataset for the paper: Runnalls/COWA/GMRC vs. Adam/LBFGS, scored on ISE, NISE, weight-simplex violation, and first-/second-central-moment violation (absolute and relative). Mirrors `notebooks/reduction_method_comparison.ipynb` minus the pointwise density plot, which isn't meaningful once gradient methods are averaged over many random inits. Sweeps a `(dim, k_target, k_reduced)` grid (default: `k_target=5`, `k_pred=2`, `dim=1..5`, overridable with `--dims`/`--k-target`/`--k-reduced`); for each config it draws `--n-targets` independent random targets via `src.toy.make_demo_target` (classical methods are deterministic given a target, so one row each) and `--n-inits` random initialisations per target per gradient method. Writes one tidy long-format Parquet — a row per `(dim, k_target, k_reduced, target_seed, method, init_seed)` — to `data/reduction_comparison/scores.parquet`, ready to `group_by("method")` for a paper figure. Running and plotting stay separate: this script only produces the data.
+
+**`src/plot_style.py`** — importing it (as every plotting module above does, purely for its side effect) registers the bundled TeX Gyre Pagella fonts (`assets/fonts/tex-gyre-pagella/`, the free metric-compatible successor to URW Palladio — what LaTeX's `palatino` package loads) with matplotlib and sets them as the default text/mathtext font, so figures visually match the thesis body text. To add a new plotting entry point, import this module for its side effect before creating any figure.
+
+**`tests/`** — integration tests that verify convergence and zero-loss behaviour. Fixtures are built with `tests/utils.make_diagonal_gmm`; there are no pytest fixtures. `tests/test_reduction.py` covers `src/reduction/`, checking each formula against an independent oracle (merge vs. brute-force moments, Eq. 25 vs. `torch.distributions.kl_divergence`, the analytic gradients vs. `torch.autograd`).
 
 ## Optimizer and constraints setup
 
@@ -87,11 +101,12 @@ There are certain constraints (weight positivity and sum-to-one) that are almost
 
 ## Data and output layout
 
-`dirs.json` is the authoritative list of subdirectories under `data/` and `figures/`. Run `setup_dirs.py` to materialise them. Experiment pickle files mirror the `data/<subdir>/` layout into `figures/<subdir>/` for plots.
-Just edit `dirs.json` and run `setup_dirs.py` to add new experiment subdirectories.
+`dirs.json` is the authoritative list of *method* subdirectories (e.g. `lagrangian`, `lbfgs`) under `data/` and `figures/`. At run time the runner nests these under a component-count prefix, so outputs land in `data/k{k_target}_to_k{k_pred}/<subdir>/<stem>.parquet` and figures mirror that into `figures/k{k_target}_to_k{k_pred}/<subdir>/`. `setup_dirs.py` materialises the tree for the default counts (from `src/run.py`); runs with other counts create their directories on demand (the runner makes the data dir, `plot_training_results.py` makes the figure dir). Edit `dirs.json` and run `setup_dirs.py` to add new method subdirectories.
 
 ## Key dependencies
 
 - `gmtorch` (local editable) — `GaussianMixture`, divergences (`l2_divergence`, `cs_divergence`, `jr2_divergence`), `GmOptimizer`, constraint specs (`sum_to_one_hard/soft`, `weights_positive_hard/soft`, `first_moment_match_soft`, etc.)
 - `cooper` — constrained optimisation framework used for Lagrangian / Augmented Lagrangian formulations
 - `torch` — autograd and optimisers (Adam, LBFGS)
+- `scipy` — SLSQP for the reduction weight QP
+- `polars` — Parquet result I/O

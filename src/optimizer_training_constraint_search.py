@@ -17,6 +17,7 @@ from gmtorch.optimizer import (
     second_moment_match_hard,
     second_moment_match_soft,
 )
+from src import plot_style  # noqa: F401  (registers the thesis font on import)
 from src.training import TrainingConfig, run_training
 
 K_TARGET = 5
