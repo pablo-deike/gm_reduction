@@ -2,8 +2,8 @@
 #
 # Each top-level key is an experiment name (run via `python -m src.run <name>`).
 # `subdir` is a key into dirs.json["experiments"] (the method); outputs go to
-# data/k{k_target}_to_k{k_pred}/<resolved-subdir>/<stem>.pkl. The component counts
-# come from src/run.py (defaults 5 -> 2, overridable with --k-target/--k-pred).
+# data/k{k_target}_to_k{k_reduced}/<resolved-subdir>/<stem>.pkl. The component counts
+# come from src/run.py (defaults 5 -> 2, overridable with --k-target/--k-reduced).
 # `title` holds only the descriptive part — the "$K=a \to K=b$:" prefix is added
 # at plot time from the counts the run actually used.
 # See src/experiments.py for the full schema and the constraint vocabulary (types:

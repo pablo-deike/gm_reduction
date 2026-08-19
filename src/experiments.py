@@ -78,7 +78,7 @@ from src.training import (
 )
 
 # Default dimensions swept by every experiment (constant across all original scripts).
-# The component counts (k_target / k_pred) are run-level parameters and live in src/run.py.
+# The component counts (k_target / k_reduced) are run-level parameters and live in src/run.py.
 DEFAULT_DIMS: list[int] = [1, 2, 3]
 
 # ---------------------------------------------------------------------------
@@ -98,14 +98,14 @@ SOLVERS: dict[str, Callable[..., TrainingHistory]] = {
 }
 
 # Hard constraint builders keyed by constraint `type`. They receive the current
-# `dim`, the predicted component count `k_pred`, and the `equality` flag.
+# `dim`, the reduced component count `k_reduced`, and the `equality` flag.
 _HARD_BUILDERS: dict[str, Callable[[int, int, bool], HardConstraintSpec]] = {
-    "sum_to_one": lambda dim, k_pred, equality: (
+    "sum_to_one": lambda dim, k_reduced, equality: (
         sum_to_one_equality_hard() if equality else sum_to_one_hard()
     ),
-    "weights_positive": lambda dim, k_pred, equality: weights_positive_hard(k_pred),
-    "first_moment": lambda dim, k_pred, equality: first_moment_match_hard(dim),
-    "second_moment": lambda dim, k_pred, equality: second_moment_match_hard(dim),
+    "weights_positive": lambda dim, k_reduced, equality: weights_positive_hard(k_reduced),
+    "first_moment": lambda dim, k_reduced, equality: first_moment_match_hard(dim),
+    "second_moment": lambda dim, k_reduced, equality: second_moment_match_hard(dim),
 }
 
 # Soft constraint builders keyed by constraint `type`. They receive the penalty
@@ -160,7 +160,7 @@ class ExperimentSpec:
         return SOLVERS[self.solver]
 
 
-def _build_constraint(entry: dict, dim: int, k_pred: int):
+def _build_constraint(entry: dict, dim: int, k_reduced: int):
     """Resolve a single manifest constraint entry into a constraint spec."""
     ctype = entry["type"]
     kind = entry["kind"]
@@ -168,7 +168,7 @@ def _build_constraint(entry: dict, dim: int, k_pred: int):
         builder = _HARD_BUILDERS.get(ctype)
         if builder is None:
             raise ValueError(f"unknown hard constraint type {ctype!r}")
-        return builder(dim, k_pred, entry.get("equality", False))
+        return builder(dim, k_reduced, entry.get("equality", False))
     if kind == "soft":
         builder = _SOFT_BUILDERS.get(ctype)
         if builder is None:
@@ -178,7 +178,7 @@ def _build_constraint(entry: dict, dim: int, k_pred: int):
 
 
 def make_config_factory(
-    spec: ExperimentSpec, k_pred: int
+    spec: ExperimentSpec, k_reduced: int
 ) -> Callable[[int], TrainingConfig]:
     """Return a ``make_config(dim)`` closure for ``spec`` (as ``run_grid`` expects)."""
 
@@ -186,7 +186,7 @@ def make_config_factory(
         hard: dict = {}
         soft: dict = {}
         for cname, entry in spec.constraints.items():
-            built = _build_constraint(entry, dim, k_pred)
+            built = _build_constraint(entry, dim, k_reduced)
             if entry["kind"] == "hard":
                 hard[cname] = built
             else:

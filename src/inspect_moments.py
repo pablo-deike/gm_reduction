@@ -1,5 +1,5 @@
 """Read a training-result parquet and compare the central moments (overall mean
-and covariance) of the original (target) GM against the reduced (predicted) GM.
+and covariance) of the original (target) GM against the reduced GM.
 
 The parquet stores *per-component* params for the target (`target`) and for every
 random init of the reduced GM (`finals`, one entry per run). We aggregate those
@@ -49,19 +49,19 @@ def main(path: str) -> None:
 
         tgt_mean, tgt_cov = moments(history.target_params)
 
-        # average predicted moments across the random inits
+        # average reduced moments across the random inits
         means = torch.stack([moments(p)[0] for p in history.all_final_params])
         covs = torch.stack([moments(p)[1] for p in history.all_final_params])
-        pred_mean, pred_cov = means.mean(0), covs.mean(0)
+        reduced_mean, reduced_cov = means.mean(0), covs.mean(0)
 
         print("  -- 1st central moment (mean) --")
         print(f"  original : {tgt_mean.tolist()}")
-        print(f"  reduced  : {pred_mean.tolist()}")
-        print(f"  abs diff : {(pred_mean - tgt_mean).abs().tolist()}")
+        print(f"  reduced  : {reduced_mean.tolist()}")
+        print(f"  abs diff : {(reduced_mean - tgt_mean).abs().tolist()}")
         print("  -- 2nd central moment (covariance) --")
         print(f"  original :\n{tgt_cov}")
-        print(f"  reduced  :\n{pred_cov}")
-        print(f"  max |diff|: {(pred_cov - tgt_cov).abs().max().item():.4e}\n")
+        print(f"  reduced  :\n{reduced_cov}")
+        print(f"  max |diff|: {(reduced_cov - tgt_cov).abs().max().item():.4e}\n")
 
 
 if __name__ == "__main__":

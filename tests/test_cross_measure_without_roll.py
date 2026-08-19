@@ -6,7 +6,7 @@ a good reduction should be good under *every* studied divergence, not only the o
 was trained on. We train on one divergence and evaluate the result under all three
 (ISE/L2, CS, JR2 — all closed-form), asserting each one ends up minimised and converged.
 
-The prediction weights are *always* optimised with the hard simplex constraints
+The reduced GM's weights are *always* optimised with the hard simplex constraints
 (``sum_to_one`` + ``weights_positive``, augmented Lagrangian). Two settings:
 
 * ``test_cross_measure_weights_only`` — means and covariances frozen (only the
@@ -37,7 +37,7 @@ from src.training import TrainingConfig, run_training_without_roll
 
 MEASURES = {"l2": l2_divergence, "cs": cs_divergence, "jr2": jr2_divergence}
 
-K_TARGET, K_PRED = 5, 2
+K_TARGET, K_REDUCED = 5, 2
 DIMS = [1]
 # LBFGS is a quasi-Newton method: it needs far fewer outer steps than Adam but a
 # much larger primal learning rate (it takes near-Newton steps along the line search).
@@ -60,10 +60,10 @@ def _train_and_record(
     of each measure.
     """
     target = GaussianMixture.random(n_components=K_TARGET, dim=dim, seed=0)
-    pred = GaussianMixture.random(n_components=K_PRED, dim=dim, seed=1)
+    reduced = GaussianMixture.random(n_components=K_REDUCED, dim=dim, seed=1)
     if freeze_moments:
-        pred.means.requires_grad_(False)
-        pred.covariances.requires_grad_(False)
+        reduced.means.requires_grad_(False)
+        reduced.covariances.requires_grad_(False)
         soft_constraints = {}
     else:
         soft_constraints = {
@@ -74,7 +74,7 @@ def _train_and_record(
     config = TrainingConfig(
         hard_constraints={
             "sum_one": sum_to_one_hard(),
-            "positive": weights_positive_hard(K_PRED),
+            "positive": weights_positive_hard(K_REDUCED),
         },
         n_steps=N_STEPS,
         lr_primal=LR_PRIMAL,
@@ -84,7 +84,7 @@ def _train_and_record(
     )
 
     with torch.no_grad():
-        initial = {name: fn(pred, target).item() for name, fn in MEASURES.items()}
+        initial = {name: fn(reduced, target).item() for name, fn in MEASURES.items()}
 
     records: dict[str, list[float]] = {name: [] for name in MEASURES}
     train_fn = MEASURES[train_name]
@@ -97,7 +97,7 @@ def _train_and_record(
                 records[name].append(fn(p, q).item())
         return train_fn(p, q)
 
-    run_training_without_roll(pred, target, recording_loss, config)
+    run_training_without_roll(reduced, target, recording_loss, config)
     return initial, records
 
 
@@ -135,7 +135,7 @@ def test_cross_measure_weights_only(train_name: str, dim: int) -> None:
 # NOTE: The full setting (also optimising means + covariances) trains only on "l2"
 # NOTE: and "cs". Training on "jr2" is omitted because JR2 is unbounded below over
 # NOTE: free covariances: both collapsing (∫p²→∞) and spreading (∫p²→0) the
-# NOTE: prediction drive JR2 → −∞. So minimising it does NOT reduce the other
+# NOTE: reduced GM drive JR2 → −∞. So minimising it does NOT reduce the other
 # NOTE: measures (CS gets *worse*), and at dim=2 the covariances collapse to
 # NOTE: non-positive-definite, crashing the Cholesky inside the divergence. L2 and
 # NOTE: CS are well-posed over the moments and reduce all three.

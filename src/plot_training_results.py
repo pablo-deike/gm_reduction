@@ -37,7 +37,7 @@ def _matches(result_path: Path) -> bool:
     )
 
 
-# Experiment bundles live under the component-count prefix (k{target}_to_k{pred}/);
+# Experiment bundles live under the component-count prefix (k{target}_to_k{reduced}/);
 # globbing there avoids picking up other parquet files (e.g. constraint_search).
 for result_path in sorted(DATA_DIR.glob(f"k*_to_k*/**/*{SUFFIX}")):
     if filter_subdirs and not _matches(result_path):
@@ -50,9 +50,9 @@ for result_path in sorted(DATA_DIR.glob(f"k*_to_k*/**/*{SUFFIX}")):
         # "$K=a \to K=b$:" prefix is composed here so it matches the run that
         # produced the data.
         title = run["title"]
-        k_target, k_pred = run.get("k_target"), run.get("k_pred")
-        if k_target is not None and k_pred is not None:
-            title = rf"GM Reduction $K={k_target} \to K={k_pred}$: {title}"
+        k_target, k_reduced = run.get("k_target"), run.get("k_reduced")
+        if k_target is not None and k_reduced is not None:
+            title = rf"GM Reduction $K={k_target} \to K={k_reduced}$: {title}"
 
         out_dir = FIGURES_DIR / result_path.parent.relative_to(DATA_DIR)
         out_dir.mkdir(parents=True, exist_ok=True)

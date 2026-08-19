@@ -2,13 +2,13 @@
 
 For the L2 / ISE loss with **weights-only** optimisation (means and covariances
 frozen), GM reduction is a *convex quadratic program on the probability simplex*
-with a provable global optimum. The ISE between prediction ``p`` and target ``q``
+with a provable global optimum. The ISE between the reduced GM ``p`` and target ``q``
 is exactly
 
     ISE(w) = wᵀ H_p w − 2 wᵀ H_pq w_q + w_qᵀ H_q w_q
 
-where ``H_p`` is the self Gram matrix of the (fixed) prediction components and
-``H_pq`` the cross Gram matrix to the (fixed) target. With the prediction's means
+where ``H_p`` is the self Gram matrix of the (fixed) reduced components and
+``H_pq`` the cross Gram matrix to the (fixed) target. With the reduced GM's means
 and covariances frozen, ``H_p`` and ``b = H_pq w_q`` are constant, so minimising
 over ``w`` is the convex QP
 
@@ -59,14 +59,14 @@ FROZEN_COV_TOL = 1e-3
 
 
 def solve_l2_weights_qp(
-    prediction_gm: GaussianMixture, target_gm: GaussianMixture
+    reduced_gm: GaussianMixture, target_gm: GaussianMixture
 ) -> tuple[np.ndarray, float]:
     """Global optimum of the weights-only L2/ISE QP, and the ISE it achieves.
 
     Thin wrapper over ``src.reduction.weights.optimal_weights`` (Eq. 32-34), which
     builds the Gram matrices from the same Gaussian-integral helpers the loss itself
     uses — so the objective minimised there is identical to ``l2_divergence`` viewed as
-    a function of the prediction weights.
+    a function of the reduced GM's weights.
 
     Returns
     -------
@@ -74,8 +74,8 @@ def solve_l2_weights_qp(
         Optimal simplex weights and the corresponding ISE value.
     """
     original = mixture_params(target_gm)
-    means = prediction_gm.means.detach()
-    covariances = prediction_gm.covariances.detach()
+    means = reduced_gm.means.detach()
+    covariances = reduced_gm.covariances.detach()
 
     best_w = optimal_weights(*original, means, covariances)
     best_obj = float(j_s(*original, best_w, means, covariances))
@@ -107,22 +107,22 @@ def solve_l2_weights_qp(
 )
 def test_weights_only_l2_reaches_qp_optimum(dim: int) -> None:
     """Cooper primal-dual weights-only L2 training reaches the convex QP optimum."""
-    k_target, k_pred = 5, 3
+    k_target, k_reduced = 5, 3
     target_gm = GaussianMixture.random(n_components=k_target, dim=dim, seed=0)
-    prediction_gm = GaussianMixture.random(n_components=k_pred, dim=dim, seed=1)
+    reduced_gm = GaussianMixture.random(n_components=k_reduced, dim=dim, seed=1)
 
     # `run_training` derives the Cholesky factor it optimises from `covariances` and
     # copies its requires_grad flag, so clearing these two freezes the shape of every
     # component and leaves only the weights free.
-    prediction_gm.means.requires_grad_(False)
-    prediction_gm.covariances.requires_grad_(False)
-    means_before = prediction_gm.means.detach().clone()
-    covs_before = prediction_gm.covariances.detach().clone()
+    reduced_gm.means.requires_grad_(False)
+    reduced_gm.covariances.requires_grad_(False)
+    means_before = reduced_gm.means.detach().clone()
+    covs_before = reduced_gm.covariances.detach().clone()
 
     config = TrainingConfig(
         hard_constraints={
             "sum_one": sum_to_one_hard(),
-            "positive": weights_positive_hard(k_pred),
+            "positive": weights_positive_hard(k_reduced),
         },
         n_steps=N_STEPS,
         lr_primal=LR_PRIMAL,
@@ -131,15 +131,15 @@ def test_weights_only_l2_reaches_qp_optimum(dim: int) -> None:
         # the plain Lagrangian dual does not reliably reach feasibility here.
         use_augmented_lagrangian=True,
     )
-    history = run_training(prediction_gm, target_gm, l2_divergence, config)
+    history = run_training(reduced_gm, target_gm, l2_divergence, config)
 
-    qp_w, qp_obj = solve_l2_weights_qp(prediction_gm, target_gm)
-    cooper_ise = l2_divergence(prediction_gm, target_gm).item()
-    final_w = prediction_gm.weights.detach()
+    qp_w, qp_obj = solve_l2_weights_qp(reduced_gm, target_gm)
+    cooper_ise = l2_divergence(reduced_gm, target_gm).item()
+    final_w = reduced_gm.weights.detach()
 
-    assert torch.allclose(prediction_gm.means.detach(), means_before), "means changed"
+    assert torch.allclose(reduced_gm.means.detach(), means_before), "means changed"
     assert torch.allclose(
-        prediction_gm.covariances.detach(), covs_before, rtol=FROZEN_COV_TOL, atol=0.0
+        reduced_gm.covariances.detach(), covs_before, rtol=FROZEN_COV_TOL, atol=0.0
     ), "covariances changed"
 
     assert abs(final_w.sum().item() - 1.0) < FEAS_TOL, (

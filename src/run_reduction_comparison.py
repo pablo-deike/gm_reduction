@@ -87,7 +87,7 @@ def _run_classical(target: GaussianMixture, k_reduced: int, target_params: dict)
 
 def _train(
     runner,
-    prediction: GaussianMixture,
+    reduced_gm: GaussianMixture,
     target: GaussianMixture,
     *,
     n_steps: int,
@@ -97,18 +97,18 @@ def _train(
     config = TrainingConfig(
         hard_constraints={
             "sum_one": sum_to_one_hard(),
-            "positive": weights_positive_hard(prediction.n_components),
+            "positive": weights_positive_hard(reduced_gm.n_components),
         },
         n_steps=n_steps,
         lr_primal=lr_primal,
         use_augmented_lagrangian=True,
     )
-    runner(prediction, target, l2_divergence, config)
+    runner(reduced_gm, target, l2_divergence, config)
 
-    raw = prediction.weights.detach()
+    raw = reduced_gm.weights.detach()
     weight_violation = max(abs(float(raw.sum()) - 1.0), float((-raw).clamp(min=0).max()))
     weights = raw.clamp(min=0.0)
-    gm = to_mixture(weights / weights.sum(), prediction.means.detach(), prediction.covariances.detach())
+    gm = to_mixture(weights / weights.sum(), reduced_gm.means.detach(), reduced_gm.covariances.detach())
     return gm, weight_violation
 
 

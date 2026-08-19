@@ -24,7 +24,7 @@ def test_same_k_different_starts_converges_to_zero() -> None:
     target_gm = make_diagonal_gmm(
         weights=[0.4, 0.6], means=[[-1.0], [1.0]], variances=[[0.5], [0.5]]
     )
-    prediction_gm = make_diagonal_gmm(
+    reduced_gm = make_diagonal_gmm(
         weights=[0.6, 0.4], means=[[0.0], [0.5]], variances=[[0.5], [0.5]]
     )
     soft = {
@@ -33,7 +33,7 @@ def test_same_k_different_starts_converges_to_zero() -> None:
     }
 
     history = run_training(
-        prediction_gm,
+        reduced_gm,
         target_gm,
         l2_divergence,
         TrainingConfig(soft_constraints=soft, n_steps=500, lr_primal=1e-2),
@@ -51,14 +51,14 @@ def test_same_k_different_starts_converges_to_zero_hard_constraints() -> None:
     target_gm = make_diagonal_gmm(
         weights=[0.4, 0.6], means=[[-1.0], [1.0]], variances=[[0.5], [0.5]]
     )
-    prediction_gm = make_diagonal_gmm(
+    reduced_gm = make_diagonal_gmm(
         weights=[0.6, 0.4], means=[[0.0], [0.5]], variances=[[0.5], [0.5]]
     )
     hard = {"sum_one": sum_to_one_hard(), "positive": weights_positive_hard(k=2)}
     soft = {"first_moment": first_moment_match_soft(weight=1.0)}
 
     history = run_training(
-        prediction_gm,
+        reduced_gm,
         target_gm,
         l2_divergence,
         TrainingConfig(
@@ -77,11 +77,11 @@ def test_same_k_different_starts_converges_to_zero_hard_constraints() -> None:
 
 
 def test_separated_clusters_components_split() -> None:
-    """Linearly separable target: prediction components must split, one per cluster.
+    """Linearly separable target: reduced components must split, one per cluster.
 
     The target is two tight, far-apart clumps (around -5 and +5) with negligible
     density in between, so a straight line separates them. Reducing 4->2, the
-    correct answer is one prediction component per cluster. The prediction starts
+    correct answer is one reduced component per cluster. The reduced GM starts
     with both means near the centre (asymmetric to break symmetry), so they must
     migrate outward across the empty valley. This detects a "confused" optimizer
     that instead collapses both components to the mean (~0), piles both onto a
@@ -93,7 +93,7 @@ def test_separated_clusters_components_split() -> None:
         means=[[-5.2], [-4.8], [4.8], [5.2]],
         variances=[[0.5], [0.5], [0.5], [0.5]],
     )
-    prediction_gm = make_diagonal_gmm(
+    reduced_gm = make_diagonal_gmm(
         weights=[0.5, 0.5], means=[[-1.0], [1.0]], variances=[[1.0], [1.0]]
     )
     soft = {
@@ -102,7 +102,7 @@ def test_separated_clusters_components_split() -> None:
     }
 
     history = run_training(
-        prediction_gm,
+        reduced_gm,
         target_gm,
         l2_divergence,
         TrainingConfig(soft_constraints=soft, n_steps=500, lr_primal=1e-2),
@@ -119,7 +119,7 @@ def test_separated_clusters_components_split() -> None:
 
 
 def test_identical_gmms_loss_is_zero() -> None:
-    """When prediction and target are identical, l2 divergence stays zero throughout training."""
+    """When the reduced GM and target are identical, l2 divergence stays zero throughout training."""
     gmm_a = make_diagonal_gmm(
         weights=[0.4, 0.6], means=[[-0.5], [0.5]], variances=[[1.0], [1.0]]
     )

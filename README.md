@@ -41,15 +41,15 @@ uv run python -m src.run --all
 uv run python -m src.run hard_moments --n-steps 3 --n-inits 1 --dims 1
 
 # Reduce a different number of components (default is 5 -> 2)
-uv run python -m src.run hard_moments --k-target 8 --k-pred 3
+uv run python -m src.run hard_moments --k-target 8 --k-reduced 3
 ```
 
 Each run averages over random initialisations and writes its results (Parquet,
-via `src/results_io.py`) to `data/k{k_target}_to_k{k_pred}/<subdir>/<stem>.parquet`
+via `src/results_io.py`) to `data/k{k_target}_to_k{k_reduced}/<subdir>/<stem>.parquet`
 — the component-count prefix keeps runs with different counts from overwriting
 each other, and the `subdir` (method) key is resolved via `dirs.json`. The
 component counts default to 5 → 2 (set once in `src/run.py`) and are overridden
-with `--k-target`/`--k-pred`. Results are stored as plain tabular data (no pickled
+with `--k-target`/`--k-reduced`. Results are stored as plain tabular data (no pickled
 objects), so they survive code refactors.
 
 To add an experiment, append an entry to `experiments.yaml` — no new Python file

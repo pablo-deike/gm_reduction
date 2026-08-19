@@ -17,7 +17,7 @@ use this module to eyeball what a reduction actually looks like.
 Example
 -------
 >>> from src.toy import toy_reduction, plot_reduction
->>> target, reduced, history = toy_reduction(dim=1, k_target=5, k_pred=2)
+>>> target, reduced, history = toy_reduction(dim=1, k_target=5, k_reduced=2)
 >>> plot_reduction(target, reduced)              # doctest: +SKIP
 """
 
@@ -76,7 +76,7 @@ def make_demo_target(
     are placed far apart (evenly on a line in 1-D, on a circle in 2-D) at radius
     ``spread`` with small jitter, and the components are given narrow diagonal
     covariances, so the target has ``k_target`` visibly separated peaks and the
-    reduction to ``k_pred`` components is actually visible.
+    reduction to ``k_reduced`` components is actually visible.
     """
     rng = np.random.default_rng(seed)
     means = np.zeros((k_target, dim))
@@ -104,26 +104,26 @@ def toy_reduction(
     *,
     dim: int = 1,
     k_target: int = 5,
-    k_pred: int = 2,
+    k_reduced: int = 2,
     loss_fn: Callable = l2_divergence,
     n_steps: int = 50,
     config: TrainingConfig | None = None,
     target_seed: int = 0,
-    pred_seed: int | None = 0,
+    reduced_seed: int | None = 0,
     spread: float = 4.0,
     snapshot_steps: list[int] | None = None,
     training_with_roll: bool = False,
 ) -> tuple[GaussianMixture, GaussianMixture, TrainingHistory]:
-    """Build a multimodal target GM and reduce it to ``k_pred`` components.
+    """Build a multimodal target GM and reduce it to ``k_reduced`` components.
 
     Returns ``(target_gm, reduced_gm, history)``. The target is built by
     :func:`make_demo_target` (well-separated peaks, controlled by ``spread``) so
     the reduction is visually meaningful; ``reduced_gm`` is the optimised
-    prediction (``run_training`` updates it in place). By default the only
+    reduced GM (``run_training`` updates it in place). By default the only
     constraints are the always-on hard sum-to-one and weight-positivity; pass a
     custom ``config`` to explore moment constraints.
 
-    ``snapshot_steps`` selects the steps whose prediction-GM parameters are
+    ``snapshot_steps`` selects the steps whose reduced-GM parameters are
     recorded into ``history.snapshots`` (for ``plot_reduction_evolution``);
     ``None`` uses :func:`default_snapshot_steps`. A custom ``config`` keeps its
     own ``snapshot_steps`` unless this argument is given explicitly.
@@ -131,12 +131,12 @@ def toy_reduction(
     target_gm = make_demo_target(
         k_target=k_target, dim=dim, spread=spread, seed=target_seed
     )
-    prediction_gm = GaussianMixture.random(n_components=k_pred, dim=dim, seed=pred_seed)
+    reduced_gm = GaussianMixture.random(n_components=k_reduced, dim=dim, seed=reduced_seed)
     if config is None:
         config = TrainingConfig(
             hard_constraints={
                 "sum_one": sum_to_one_hard(),
-                "positive": weights_positive_hard(k_pred),
+                "positive": weights_positive_hard(k_reduced),
             },
             n_steps=n_steps,
             snapshot_steps=snapshot_steps
@@ -150,10 +150,10 @@ def toy_reduction(
             else default_snapshot_steps(n_steps)
         )
     if training_with_roll is True:
-        history = run_training(prediction_gm, target_gm, loss_fn, config)
-        return target_gm, prediction_gm, history
-    history = run_training_without_roll(prediction_gm, target_gm, loss_fn, config)
-    return target_gm, prediction_gm, history
+        history = run_training(reduced_gm, target_gm, loss_fn, config)
+        return target_gm, reduced_gm, history
+    history = run_training_without_roll(reduced_gm, target_gm, loss_fn, config)
+    return target_gm, reduced_gm, history
 
 
 def _gm_from_params(params: dict) -> GaussianMixture:
@@ -386,7 +386,7 @@ def plot_reduction_evolution(
     ``history.snapshots`` and shows:
 
     * target ``p`` (grey fill),
-    * predicted ``q`` at that step (coloured line),
+    * reduced ``q`` at that step (coloured line),
     * the **overlap integrand** ``p(x) q(x)`` (orange fill) — its area is the
       shared mass rewarded by the divergence; watch it grow as ``q`` spreads to
       cover ``p``. It is rescaled to ``overlap_scale`` of the panel height for
@@ -476,7 +476,7 @@ def compare_divergences(
     *,
     dim: int = 1,
     k_target: int = 5,
-    k_pred: int = 2,
+    k_reduced: int = 2,
     loss_fns: dict[str, Callable] | None = None,
     n_steps: int = 50,
     n_grid: int = 400,
@@ -506,7 +506,7 @@ def compare_divergences(
         kwargs = dict(
             dim=dim,
             k_target=k_target,
-            k_pred=k_pred,
+            k_reduced=k_reduced,
             loss_fn=fn,
             n_steps=n_steps,
             **toy_kwargs,

@@ -21,7 +21,7 @@ from src import plot_style  # noqa: F401  (registers the thesis font on import)
 from src.training import TrainingConfig, run_training
 
 K_TARGET = 5
-K_PRED = 2
+K_REDUCED = 2
 N_STEPS = 100
 RANDOM_INITIALIZATIONS = 10
 DIMS = [1, 2, 3]
@@ -80,7 +80,7 @@ for sum_hard, weights_hard, moment_hard, cov_hard in constraint_combinations:
             print(f"  dim={dim}, loss={loss_fn.__name__}")
 
             for _ in range(RANDOM_INITIALIZATIONS):
-                prediction_gm = GaussianMixture.random(n_components=K_PRED, dim=dim)
+                reduced_gm = GaussianMixture.random(n_components=K_REDUCED, dim=dim)
 
                 hard: dict = {}
                 soft: dict = {}
@@ -91,7 +91,7 @@ for sum_hard, weights_hard, moment_hard, cov_hard in constraint_combinations:
                     soft["sum_one"] = sum_to_one_soft(LAMBDA_SUM)
 
                 if weights_hard:
-                    hard["positive"] = weights_positive_hard(K_PRED)
+                    hard["positive"] = weights_positive_hard(K_REDUCED)
                 else:
                     soft["positive"] = weights_positive_soft(LAMBDA_WEIGHTS)
 
@@ -106,7 +106,7 @@ for sum_hard, weights_hard, moment_hard, cov_hard in constraint_combinations:
                     soft["second_moment"] = second_moment_match_soft(LAMBDA_COV)
 
                 history = run_training(
-                    prediction_gm,
+                    reduced_gm,
                     target_gm,
                     loss_fn,
                     TrainingConfig(

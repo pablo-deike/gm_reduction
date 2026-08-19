@@ -120,7 +120,7 @@ def run_grid(
     loss_fns: list[Callable],
     make_config: Callable[[int], TrainingConfig],
     k_target: int = 5,
-    k_pred: int = 2,
+    k_reduced: int = 2,
     fn_run: Callable[..., TrainingHistory] = run_training,
     n_inits: int = 10,
     seed: int = 0,
@@ -141,7 +141,7 @@ def run_grid(
             print(f"  dim={dim}, loss={loss_fn.__name__}")
             runs = [
                 fn_run(
-                    GaussianMixture.random(n_components=k_pred, dim=dim),
+                    GaussianMixture.random(n_components=k_reduced, dim=dim),
                     target_gm,
                     loss_fn,
                     make_config(dim),

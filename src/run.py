@@ -30,7 +30,7 @@ _DIRS = json.loads((ROOT / "dirs.json").read_text())
 
 # Single source of truth for the component counts (run-level parameters).
 DEFAULT_K_TARGET = 5
-DEFAULT_K_PRED = 2
+DEFAULT_K_REDUCED = 2
 
 
 def _resolve_subdir(key: str) -> str:
@@ -48,7 +48,7 @@ def run_experiment(
     spec: ExperimentSpec,
     *,
     k_target: int = DEFAULT_K_TARGET,
-    k_pred: int = DEFAULT_K_PRED,
+    k_reduced: int = DEFAULT_K_REDUCED,
     n_inits: int = 10,
     dims: list[int] | None = None,
     n_steps: int | None = None,
@@ -58,23 +58,23 @@ def run_experiment(
         spec.n_steps = n_steps
     run_dims = dims if dims is not None else spec.dims
 
-    make_config = make_config_factory(spec, k_pred=k_pred)
+    make_config = make_config_factory(spec, k_reduced=k_reduced)
     print(f"\n=== {spec.name} (solver={spec.solver}, n_steps={spec.n_steps}) ===")
     results = run_grid(
         run_dims,
         spec.loss_callables,
         make_config,
         k_target=k_target,
-        k_pred=k_pred,
+        k_reduced=k_reduced,
         fn_run=spec.run_fn,
         n_inits=n_inits,
     )
 
     # Component counts go into the path (k5_to_k2/<method>/) so runs with
-    # different counts never overwrite each other; k_target/k_pred are stored in
+    # different counts never overwrite each other; k_target/k_reduced are stored in
     # the parquet so the plot can compose the "$K=a \to K=b$" title prefix.
     data_dir = (
-        ROOT / "data" / f"k{k_target}_to_k{k_pred}" / _resolve_subdir(spec.subdir)
+        ROOT / "data" / f"k{k_target}_to_k{k_reduced}" / _resolve_subdir(spec.subdir)
     )
     out_path = save_results(
         data_dir,
@@ -82,7 +82,7 @@ def run_experiment(
         results=results,
         title=spec.title,
         k_target=k_target,
-        k_pred=k_pred,
+        k_reduced=k_reduced,
         constraint_kinds=constraint_kinds_from_config(make_config(run_dims[0])),
     )
     print(f"Saved: {out_path}")
@@ -127,10 +127,10 @@ def _build_parser(experiments: dict[str, ExperimentSpec]) -> argparse.ArgumentPa
         help=f"Number of target components (default {DEFAULT_K_TARGET}).",
     )
     parser.add_argument(
-        "--k-pred",
+        "--k-reduced",
         type=int,
-        default=DEFAULT_K_PRED,
-        help=f"Number of reduced components (default {DEFAULT_K_PRED}).",
+        default=DEFAULT_K_REDUCED,
+        help=f"Number of reduced components (default {DEFAULT_K_REDUCED}).",
     )
     return parser
 
@@ -170,7 +170,7 @@ def main(argv: list[str] | None = None) -> None:
             dims=args.dims,
             n_steps=args.n_steps,
             k_target=args.k_target,
-            k_pred=args.k_pred,
+            k_reduced=args.k_reduced,
         )
 
 

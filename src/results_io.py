@@ -3,7 +3,7 @@
 One Parquet file per experiment, one row per ``(dim, loss_fn)`` — the curves and
 params live in list/struct cells, mirroring the old ``results`` dict:
 
-    stem | title | k_target | k_pred | dim | loss_fn
+    stem | title | k_target | k_reduced | dim | loss_fn
         | divergence:     list[f64]                            # whole curve in one cell
         | augmented_loss: list[f64]
         | constraints:    list[struct{name, kind, values: list[f64]}]  # per-constraint curve + kind
@@ -34,7 +34,7 @@ def save_results(
     results: dict[tuple[int, str], TrainingHistory],
     title: str,
     k_target: int,
-    k_pred: int,
+    k_reduced: int,
     constraint_kinds: dict[str, str],
 ) -> Path:
     """Write one row per ``(dim, loss_fn)`` to ``<stem>.parquet``. Returns the path."""
@@ -43,7 +43,7 @@ def save_results(
             "stem": stem,
             "title": title,
             "k_target": k_target,
-            "k_pred": k_pred,
+            "k_reduced": k_reduced,
             "dim": dim,
             "loss_fn": loss_fn,
             "divergence": h.divergence,
@@ -67,7 +67,7 @@ def load_results(path: Path) -> dict:
     """Reconstruct the bundle from ``<stem>.parquet``.
 
     Returns ``results`` (``(dim, loss_fn) -> TrainingHistory``) plus ``dims``,
-    ``loss_fns`` (names, in original order), ``title``, ``k_target``, ``k_pred``,
+    ``loss_fns`` (names, in original order), ``title``, ``k_target``, ``k_reduced``,
     ``stem`` and ``constraint_kinds`` — everything the plot and moment readers need.
     """
     df = pl.read_parquet(path)
@@ -90,7 +90,7 @@ def load_results(path: Path) -> dict:
         "loss_fns": list(dict.fromkeys(r["loss_fn"] for r in rows)),  # keep order
         "title": first["title"],
         "k_target": first["k_target"],
-        "k_pred": first["k_pred"],
+        "k_reduced": first["k_reduced"],
         "stem": first["stem"],
         "constraint_kinds": {c["name"]: c["kind"] for c in first["constraints"]},
     }
