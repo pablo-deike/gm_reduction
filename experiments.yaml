@@ -238,14 +238,28 @@ lbfgs_hard_weight_hard_moments_cs:
     second_moment: {type: second_moment,    kind: hard}
 
 
-lbfgs_softmax_weight_hard_moments_l2:
+lbfgs_augmented_softmax_weight_hard_moments_l2:
   title: 'Augmented Lagrangian with L2 divergence. Weights and moments hard constraints'
   subdir: lbfgs
-  stem: reduction_augmented_hard_weight_hard_moments_l2
+  stem: reduction_augmented_softmax_weight_hard_moments_l2
   n_steps: 50
   loss_fns: [l2]
   solver: lbfgs_softmax
   augmented: true
+  lr_primal: 0.01
+  penalty_coefficient: 1.0
+  constraints:
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+lbfgs_softmax_weight_hard_moments_l2:
+  title: 'Lagrangian with L2 divergence. Weights and moments hard constraints'
+  subdir: lbfgs
+  stem: reduction_softmax_weight_hard_moments_l2
+  n_steps: 50
+  loss_fns: [l2]
+  solver: lbfgs_softmax
+  augmented: false 
   lr_primal: 0.01
   penalty_coefficient: 1.0
   constraints:
