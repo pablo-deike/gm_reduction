@@ -74,6 +74,7 @@ from src.training import (
     TrainingHistory,
     run_training,
     run_training_softmax_without_roll,
+    run_training_unrolled,
     run_training_without_roll,
 )
 
@@ -93,6 +94,7 @@ LOSS_FNS: dict[str, Callable] = {
 
 SOLVERS: dict[str, Callable[..., TrainingHistory]] = {
     "adam": run_training,
+    "adam_unrolled": run_training_unrolled,
     "lbfgs": run_training_without_roll,
     "lbfgs_softmax": run_training_softmax_without_roll
 }

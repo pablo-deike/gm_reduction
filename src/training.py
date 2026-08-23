@@ -14,6 +14,10 @@ from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpe
 
 SIGMA = 1e-4
 
+# Name of Cooper's ``ConstraintType.INEQUALITY``; ``run_training_unrolled`` compares
+# against it by name so its loop body does not import Cooper.
+INEQUALITY = "INEQUALITY"
+
 
 @dataclass
 class TrainingHistory:
@@ -243,6 +247,175 @@ def run_training(
         augmented_loss=augmented_loss_history,
         constraint_violations=constraint_history,
         all_final_params=[extract_gm_params(reduced_gm)],
+        snapshots=snapshots,
+    )
+
+
+def run_training_unrolled(
+    prediction_gm: GaussianMixture,
+    target_gm: GaussianMixture,
+    loss_fn: Callable[[GaussianMixture, GaussianMixture], torch.Tensor],
+    config: TrainingConfig,
+) -> TrainingHistory:
+    """``run_training`` with the Cooper machinery written out by hand.
+
+    Step-for-step equivalent of :py:func:`run_training` for the plain **Lagrangian**
+    formulation with simultaneous Adam updates (``SimultaneousOptimizer``), but
+    without calling Cooper: the multipliers are ordinary tensors held in this
+    function and the Lagrangians are assembled inline. Only the constraint *specs*
+    still come from ``gmtorch`` (and their ``constraint_type`` is a Cooper enum, of
+    which we read the name only) — everything Cooper *does* is unrolled here.
+
+    What each block replaces
+    ------------------------
+    * ``GmOptimizer.compute_cmp_state`` -> ``loss`` (divergence + weighted soft
+      penalties) and the ``violations`` dict ``g(x)``. Every hard-constraint ``fn``
+      returns a 1-D tensor of length ``spec.num_constraints``, which is the shape of
+      the corresponding multiplier.
+    * ``DenseMultiplier`` -> one ``torch.zeros(num_constraints)`` leaf per hard
+      constraint (Cooper also initialises multipliers at zero). Cooper's
+      ``forward`` returns ``clone(weight)``; cloning only matters for autograd
+      bookkeeping inside its module, so we use the leaves directly.
+    * ``CMPState.compute_primal_lagrangian`` (``Lagrangian`` formulation) ->
+      ``L_primal(x, λ) = f(x) + λ.detach()ᵀ g(x)``. Detaching λ is what Cooper's
+      ``compute_primal_weighted_violation`` does, so this ``backward`` only writes
+      gradients on the primal variables.
+    * ``CMPState.compute_dual_lagrangian`` ->
+      ``L_dual(x, λ) = λᵀ g(x).detach()``, whose gradient w.r.t. λ is exactly
+      ``g(x)``. Cooper drops the loss term here because it does not depend on λ.
+    * ``SimultaneousOptimizer.roll`` -> both Lagrangians are built from the *same*
+      ``CMPState`` (i.e. at the same ``x_t``, ``λ_t``), both backward passes run,
+      and only then do the primal and dual steps happen — that simultaneity is the
+      whole content of the "simultaneous" scheme.
+    * ``ConstrainedOptimizer.dual_step`` -> ``dual_optimizer.step()`` (Adam with
+      ``maximize=True``, i.e. gradient *ascent* on λ) followed by
+      ``ExplicitMultiplier.post_step_``, which projects λ ≥ 0 for inequality
+      constraints and leaves equality multipliers unconstrained.
+
+    Raises
+    ------
+    NotImplementedError
+        If ``config.use_augmented_lagrangian`` is set; only the plain Lagrangian is
+        unrolled so far.
+    """
+    if config.use_augmented_lagrangian:
+        raise NotImplementedError(
+            "run_training_unrolled only implements the plain Lagrangian; "
+            "use run_training for the augmented formulation."
+        )
+
+    train_cov = prediction_gm.covariances.requires_grad
+    lower_cholesky_raw = (
+        (
+            torch.linalg.cholesky(prediction_gm.covariances)
+            + SIGMA * torch.eye(prediction_gm.dim)
+        )
+        .detach()
+        .requires_grad_(train_cov)
+    )  # [n_components, dim, dim]
+    primal_optimizer = torch.optim.Adam(
+        [
+            p
+            for p in (prediction_gm.weights, prediction_gm.means, lower_cholesky_raw)
+            if p.requires_grad
+        ],
+        lr=config.lr_primal,
+    )
+    # The dual variables: one λ per hard constraint, initialised at zero.
+    multipliers = {
+        name: torch.zeros(spec.num_constraints, requires_grad=True)
+        for name, spec in config.hard_constraints.items()
+    }
+    # `maximize=True` because the dual problem is a *maximisation* over λ.
+    dual_optimizer = (
+        torch.optim.Adam(list(multipliers.values()), lr=config.lr_dual, maximize=True)
+        if multipliers
+        else None
+    )
+
+    divergence_history: list[float] = []
+    augmented_loss_history: list[float] = []
+    constraint_history: dict[str, list[float]] = {
+        **{name: [] for name in config.hard_constraints},
+        **{name: [] for name in config.soft_constraints},
+    }
+    snapshot_steps = set(config.snapshot_steps or ())
+    snapshots: dict[int, dict] = {}
+
+    for step in range(config.n_steps):
+        if step in snapshot_steps:
+            snapshots[step] = extract_gm_params(prediction_gm)
+
+        primal_optimizer.zero_grad(set_to_none=True)
+        if dual_optimizer is not None:
+            dual_optimizer.zero_grad(set_to_none=True)
+        # Reconnect the loss to the trainable Cholesky factor: rebuild the
+        # covariances from L each step so grads flow loss -> covariances -> L.
+        prediction_gm.covariances = (
+            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+        )
+
+        # --- CMP state: the reported loss f(x) and the raw violations g(x). ---
+        loss = loss_fn(prediction_gm, target_gm)
+        for spec in config.soft_constraints.values():
+            loss = loss + spec.weight * spec.fn(prediction_gm, target_gm)
+        violations = {
+            name: spec.fn(prediction_gm, target_gm)
+            for name, spec in config.hard_constraints.items()
+        }
+
+        # --- Primal Lagrangian: f(x) + λ.detach()ᵀ g(x); grads on x only. ---
+        primal_lagrangian = loss.clone()
+        for name, multiplier in multipliers.items():
+            primal_lagrangian = (
+                primal_lagrangian + (multiplier.detach() * violations[name]).sum()
+            )
+        primal_lagrangian.backward()  # type: ignore[no-untyped-call]
+
+        # --- Dual Lagrangian: λᵀ g(x).detach(); grads on λ only. ---
+        if dual_optimizer is not None:
+            dual_lagrangian = torch.stack(
+                [
+                    (multiplier * violations[name].detach()).sum()
+                    for name, multiplier in multipliers.items()
+                ]
+            ).sum()
+            dual_lagrangian.backward()  # type: ignore[no-untyped-call]
+
+        # --- Simultaneous update: both steps use the gradients at (x_t, λ_t). ---
+        primal_optimizer.step()
+        if dual_optimizer is not None:
+            dual_optimizer.step()
+            with torch.no_grad():
+                for name, multiplier in multipliers.items():
+                    # `constraint_type` is Cooper's enum (it reaches us through the
+                    # gmtorch spec); comparing its name keeps this loop Cooper-free.
+                    if config.hard_constraints[name].constraint_type.name == INEQUALITY:
+                        # Inequality multipliers must stay non-negative; equality
+                        # multipliers are free.
+                        multiplier.clamp_(min=0.0)
+
+        augmented_loss_history.append(loss.item())
+        with torch.no_grad():
+            divergence_history.append(loss_fn(prediction_gm, target_gm).item())
+            _record_violations(
+                prediction_gm,
+                target_gm,
+                config.hard_constraints,
+                config.soft_constraints,
+                constraint_history,
+            )
+
+    prediction_gm.covariances = (
+        (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
+        .detach()
+        .requires_grad_(train_cov)
+    )
+    return TrainingHistory(
+        divergence=divergence_history,
+        augmented_loss=augmented_loss_history,
+        constraint_violations=constraint_history,
+        all_final_params=[extract_gm_params(prediction_gm)],
         snapshots=snapshots,
     )
 
