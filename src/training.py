@@ -3,6 +3,7 @@
 # pyright: reportPrivateImportUsage=false
 from dataclasses import dataclass, field
 from collections.abc import Callable
+import math
 
 import cooper
 import torch
@@ -126,6 +127,7 @@ def run_training(
     target_gm: GaussianMixture,
     loss_fn: Callable[[GaussianMixture, GaussianMixture], torch.Tensor],
     config: TrainingConfig,
+    rel_tol: float = 1e-6,
 ) -> TrainingHistory:
     """Run gradient-descent training to minimise ``loss_fn(reduced_gm, target_gm)``.
 
@@ -165,8 +167,9 @@ def run_training(
         ],
         lr=config.lr_primal,
     )
-    divergence_history: list[float] = []
-    augmented_loss_history: list[float] = []
+    step = 0
+    divergence_history: list[float] = [-1] * config.n_steps
+    augmented_loss_history: list[float] = [-1] * config.n_steps
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
         **{name: [] for name in config.soft_constraints},
@@ -181,7 +184,7 @@ def run_training(
         constrained_optimizer = cooper.optim.SimultaneousOptimizer(
             primal_optimizers=primal_optimizer, dual_optimizers=dual_optimizer, cmp=cmp
         )
-        for step in range(config.n_steps):
+        while step < config.n_steps or all(math.isclose(x, y, rel_tol=rel_tol) for x, y in zip(divergence_history[-5:], divergence_history[-10:-5])):
             if step in snapshot_steps:
                 snapshots[step] = extract_gm_params(reduced_gm)
             constrained_optimizer.zero_grad()
@@ -198,8 +201,7 @@ def run_training(
                 }
             )
             loss = roll_out.cmp_state.loss
-            assert loss is not None
-            augmented_loss_history.append(loss.item())
+            augmented_loss_history.append(loss.item()) # type: ignore[no-untyped-call]
             with torch.no_grad():
                 divergence_history.append(loss_fn(reduced_gm, target_gm).item())
                 _record_violations(
@@ -209,6 +211,7 @@ def run_training(
                     config.soft_constraints,
                     constraint_history,
                 )
+            step += 1
     else:
         for step in range(config.n_steps):
             if step in snapshot_steps:
@@ -223,10 +226,9 @@ def run_training(
                 inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
             )
             loss = state.loss
-            assert loss is not None
             loss.backward()  # type: ignore[no-untyped-call]
             primal_optimizer.step()
-            augmented_loss_history.append(loss.item())
+            augmented_loss_history.append(loss.item()) # type: ignore[no-untyped-call]
             with torch.no_grad():
                 divergence_history.append(loss_fn(reduced_gm, target_gm).item())
                 _record_violations(
@@ -236,6 +238,7 @@ def run_training(
                     config.soft_constraints,
                     constraint_history,
                 )
+            step += 1
 
     reduced_gm.covariances = (
         (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
