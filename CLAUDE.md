@@ -18,6 +18,14 @@ Two families of reduction coexist: the **gradient-based** constrained training (
 
 The project depends on a local sibling package `gmtorch` (at `../gmtorch/`) which provides the `GaussianMixture` class, divergence functions, and the `GmOptimizer` / constraint specs. The package is installed as an editable dependency via `uv`.
 
+## Variables
+The variables in the code and in the paper have different names. The following table maps the paper's notation to the code's variable names:
+| Paper | Code | Description |
+| --- | --- | --- |
+| $N$ | `k_target` | number of components in the target GM |
+| $M$ | `k_reduced` | number of components in the reduced GM |
+| $D$ | `dim` | dimension of the GM |
+
 ## Environment setup
 
 ```bash
@@ -85,7 +93,7 @@ Two rules when editing this package:
 
 **`src/optimizer_training_constraint_search.py`** — its own script. Iterates all 16 combinations of hard/soft for (sum, weights, mean, cov); runs `run_training` directly (not `run_grid`); saves per-combination figures and a single `data/constraint_search_results.parquet` (columns: `combo_code`, `combo_label`, `dim`, `loss_fn`, `step`, `pure_loss_mean`, `aug_loss_mean`).
 
-**`src/plot_training_results.py`** — standalone script that loads every `data/k*_to_k*/**/*.parquet` and regenerates all figures into the mirrored `figures/` tree. Flags allow selecting a subdirectory or skipping files that error.
+**`src/plot_training_results.py`** — standalone script that loads every `data/k*_to_k*/**/*.parquet` and regenerates all figures into the mirrored `figures/` tree.
 
 **`src/plot_constraint_search_results.py`** — plots results from the constraint-search experiment stored in `data/constraint_search_results.parquet`.
 

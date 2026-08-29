@@ -112,6 +112,14 @@ crashing:
 uv run python src/plot_training_results.py --ignore-errors
 ```
 
+## Variables and other theoretical details
+The variables in the code and in the paper have different names. The following table maps the paper's notation to the code's variable names:
+| Paper | Code | Description |
+| --- | --- | --- |
+| $N$ | `k_target` | number of components in the target GM |
+| $M$ | `k_reduced` | number of components in the reduced GM |
+| $D$ | `dim` | dimension of the GM |
+
 ## Running tests
 
 ```bash
