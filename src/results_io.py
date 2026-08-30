@@ -90,7 +90,7 @@ def load_results(path: Path) -> dict:
         "loss_fns": list(dict.fromkeys(r["loss_fn"] for r in rows)),  # keep order
         "title": first["title"],
         "k_target": first["k_target"],
-        "k_reduced": first["k_reduced"],
+        "k_reduced": first.get("k_reduced", first.get("k_pred")),
         "stem": first["stem"],
         "constraint_kinds": {c["name"]: c["kind"] for c in first["constraints"]},
     }
