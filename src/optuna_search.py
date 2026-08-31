@@ -107,7 +107,9 @@ def make_sampler(search: SearchSpec, base: ExperimentSpec, seed: int):
     # constraint count on every trial, hence the fixed-length fallback.
     return sampler_cls(
         seed=seed,
-        constraints_func=lambda t: t.user_attrs.get("constraint", [INFEASIBLE] * n_hard),
+        constraints_func=lambda t: t.user_attrs.get(
+            "constraint", [INFEASIBLE] * n_hard
+        ),
     )
 
 
@@ -237,8 +239,13 @@ def run_search(
         for loss_name in loss_fns:
             print(f"\n--- study: dim={dim} loss={loss_name} ---")
             cell_rows, study = run_study(
-                search, base, dim, loss_name,
-                n_trials=n_trials, seed=seed, storage=storage,
+                search,
+                base,
+                dim,
+                loss_name,
+                n_trials=n_trials,
+                seed=seed,
+                storage=storage,
             )
             rows.extend(cell_rows)
 
@@ -254,10 +261,14 @@ def describe(search: SearchSpec, base: ExperimentSpec, n_trials: int) -> None:
     loss_fns = search.loss_fns if search.loss_fns is not None else base.loss_fns
     cells = len(dims) * len(loss_fns)
 
-    print(f"\n=== {search.name} (base={search.base}, solver={base.solver}, "
-          f"sampler={search.sampler}) ===")
-    print(f"  budget: n_steps={n_steps} n_inits={search.n_inits} "
-          f"dims={dims} loss_fns={loss_fns}")
+    print(
+        f"\n=== {search.name} (base={search.base}, solver={base.solver}, "
+        f"sampler={search.sampler}) ==="
+    )
+    print(
+        f"  budget: n_steps={n_steps} n_inits={search.n_inits} "
+        f"dims={dims} loss_fns={loss_fns}"
+    )
     for axis, values in axes.items():
         kind = "range" if is_range(values) else "list "
         print(f"  axis    {axis:<28} {kind} {values}")
@@ -265,9 +276,11 @@ def describe(search: SearchSpec, base: ExperimentSpec, n_trials: int) -> None:
         print(f"  pruned  {axis:<28} ({reason})")
     hard = hard_names(base)
     print(f"  constraints steering the sampler: {hard or 'none (unconstrained TPE)'}")
-    print(f"  {cells} studies x {n_trials} trials = {cells * n_trials} trials -> "
-          f"{cells * n_trials * search.n_inits} training runs, "
-          f"{cells * n_trials} rows")
+    print(
+        f"  {cells} studies x {n_trials} trials = {cells * n_trials} trials -> "
+        f"{cells * n_trials * search.n_inits} training runs, "
+        f"{cells * n_trials} rows"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -311,14 +324,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--k-reduced", type=int, default=None, help="Override k_reduced."
     )
-    parser.add_argument(
-        "--seed", type=int, default=0, help="Sampler seed (default 0)."
-    )
+    parser.add_argument("--seed", type=int, default=0, help="Sampler seed (default 0).")
     parser.add_argument(
         "--storage",
         default=None,
         help="Optional Optuna storage URL (e.g. sqlite:///study.db) so studies "
-             "persist and can be read by optuna-dashboard. Default: in-memory.",
+        "persist and can be read by optuna-dashboard. Default: in-memory.",
     )
     parser.add_argument(
         "--out", type=Path, default=None, help="Override the output Parquet path."
@@ -394,7 +405,10 @@ def main(argv: list[str] | None = None) -> None:
         ).with_columns(pl.col("error").cast(pl.Utf8))
         df.write_parquet(out)
         failed = sum(1 for r in rows if r["failed"])
-        print(f"\nSaved {len(rows)} rows to {out}" + (f" ({failed} failed)" if failed else ""))
+        print(
+            f"\nSaved {len(rows)} rows to {out}"
+            + (f" ({failed} failed)" if failed else "")
+        )
 
 
 if __name__ == "__main__":

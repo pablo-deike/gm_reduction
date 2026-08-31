@@ -37,7 +37,9 @@ def _assert_histories_match(reference, unrolled) -> None:
     assert reference.augmented_loss == pytest.approx(
         unrolled.augmented_loss, abs=TOLERANCE
     )
-    assert reference.constraint_violations.keys() == unrolled.constraint_violations.keys()
+    assert (
+        reference.constraint_violations.keys() == unrolled.constraint_violations.keys()
+    )
     for name, values in reference.constraint_violations.items():
         assert values == pytest.approx(
             unrolled.constraint_violations[name], abs=TOLERANCE

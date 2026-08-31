@@ -131,7 +131,9 @@ def toy_reduction(
     target_gm = make_demo_target(
         k_target=k_target, dim=dim, spread=spread, seed=target_seed
     )
-    reduced_gm = GaussianMixture.random(n_components=k_reduced, dim=dim, seed=reduced_seed)
+    reduced_gm = GaussianMixture.random(
+        n_components=k_reduced, dim=dim, seed=reduced_seed
+    )
     if config is None:
         config = TrainingConfig(
             hard_constraints={

@@ -208,7 +208,9 @@ def test_sampler_is_unconstrained_when_the_base_has_no_hard_constraints():
         augmented=False,
     )
     assert make_sampler(make_search(), soft_only, seed=0)._constraints_func is None
-    assert make_sampler(make_search(), make_base(), seed=0)._constraints_func is not None
+    assert (
+        make_sampler(make_search(), make_base(), seed=0)._constraints_func is not None
+    )
 
 
 def test_unknown_sampler_is_rejected():
@@ -285,7 +287,10 @@ def test_one_study_per_dim_loss_cell(monkeypatch):
 
     assert len(rows) == 4 * 3  # 2 dims x 2 losses x 3 trials
     assert {(d, loss) for d, loss, _ in calls} == {
-        (1, "l2"), (1, "cs"), (2, "l2"), (2, "cs")
+        (1, "l2"),
+        (1, "cs"),
+        (2, "l2"),
+        (2, "cs"),
     }
     # trial ids restart per study, i.e. each cell got its own sampler
     assert sorted(t for d, loss, t in calls if (d, loss) == (1, "l2")) == [0, 1, 2]
@@ -293,7 +298,9 @@ def test_one_study_per_dim_loss_cell(monkeypatch):
 
 def test_rows_are_tagged_with_state_and_feasibility(monkeypatch):
     _stub_rows(monkeypatch, [])
-    rows = run_search(make_search(dims=[1], loss_fns=["l2"]), make_base(), n_trials=2, seed=0)
+    rows = run_search(
+        make_search(dims=[1], loss_fns=["l2"]), make_base(), n_trials=2, seed=0
+    )
     assert all(r["trial_state"] == "COMPLETE" for r in rows)
     assert all(r["feasible"] for r in rows)  # stub reports zero hard violations
     assert all(r["objective"] == 0.5 for r in rows)
@@ -316,7 +323,9 @@ def test_a_failed_trial_is_pruned_not_fatal(monkeypatch):
         ]
 
     monkeypatch.setattr("src.optuna_search.run_one_trial", fake)
-    rows = run_search(make_search(dims=[1], loss_fns=["l2"]), make_base(), n_trials=3, seed=0)
+    rows = run_search(
+        make_search(dims=[1], loss_fns=["l2"]), make_base(), n_trials=3, seed=0
+    )
 
     assert len(rows) == 3  # the failed trial is still written out
     states = [r["trial_state"] for r in rows]
@@ -328,7 +337,9 @@ def test_constraints_func_tolerates_a_pruned_trial(monkeypatch):
     """A pruned trial sets no constraint attr; the fallback keeps the sampler alive."""
     sampler = make_sampler(make_search(), make_base(), seed=0)
     trial = optuna.trial.create_trial(
-        params={}, distributions={}, value=None,
+        params={},
+        distributions={},
+        value=None,
         state=optuna.trial.TrialState.PRUNED,
     )
     assert sampler._constraints_func(trial) == [INFEASIBLE]

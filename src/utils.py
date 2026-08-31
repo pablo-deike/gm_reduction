@@ -116,9 +116,7 @@ def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
             for name in names
         },
         penalty_coefficients={
-            name: np.mean(
-                [r.penalty_coefficients[name] for r in runs], axis=0
-            ).tolist()
+            name: np.mean([r.penalty_coefficients[name] for r in runs], axis=0).tolist()
             for name in penalty_names
         },
         all_final_params=[p for r in runs for p in r.all_final_params],

@@ -11,7 +11,9 @@ from pathlib import Path
 import matplotlib.font_manager as fm
 import matplotlib.pyplot as plt
 
-_FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "tex-gyre-pagella"
+_FONT_DIR = (
+    Path(__file__).resolve().parent.parent / "assets" / "fonts" / "tex-gyre-pagella"
+)
 
 for _font_file in sorted(_FONT_DIR.glob("*.otf")):
     fm.fontManager.addfont(str(_font_file))
@@ -19,7 +21,13 @@ for _font_file in sorted(_FONT_DIR.glob("*.otf")):
 plt.rcParams.update(
     {
         "font.family": "serif",
-        "font.serif": ["TeX Gyre Pagella", "Palatino", "Palatino Linotype", "Book Antiqua", "serif"],
+        "font.serif": [
+            "TeX Gyre Pagella",
+            "Palatino",
+            "Palatino Linotype",
+            "Book Antiqua",
+            "serif",
+        ],
         "mathtext.fontset": "custom",
         "mathtext.rm": "TeX Gyre Pagella",
         "mathtext.it": "TeX Gyre Pagella:italic",

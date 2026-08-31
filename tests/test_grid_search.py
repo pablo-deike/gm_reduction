@@ -143,7 +143,10 @@ def test_whole_penalty_schedule_pruned_when_not_augmented():
 def test_violation_tolerance_pruned_when_rho_never_grows():
     """With growth pinned at 1.0 the schedule is off, so its tolerance does nothing."""
     search = make_search(
-        grid={"penalty_growth_factor": [1.0], "penalty_violation_tolerance": [1e-4, 1e-2]}
+        grid={
+            "penalty_growth_factor": [1.0],
+            "penalty_violation_tolerance": [1e-4, 1e-2],
+        }
     )
     kept, dropped = build_axes(search, make_base())
     assert "penalty_violation_tolerance" not in kept
@@ -186,7 +189,10 @@ def test_per_constraint_lambda_becomes_one_axis_each():
         grid={"lambda": {"first_moment": [0.5, 1.0], "second_moment": [1.0, 2.0, 3.0]}}
     )
     kept, dropped = build_axes(search, base)
-    assert kept == {"lambda_first_moment": [0.5, 1.0], "lambda_second_moment": [1.0, 2.0, 3.0]}
+    assert kept == {
+        "lambda_first_moment": [0.5, 1.0],
+        "lambda_second_moment": [1.0, 2.0, 3.0],
+    }
     assert dropped == {}
 
 
@@ -286,12 +292,16 @@ def test_trial_spec_applies_budget_and_params():
 def test_stagnation_window_zero_disables_early_stopping():
     """A window of n_steps can never fire: _loss_stagnated needs 2 * window samples."""
     spec = trial_spec(
-        make_base(), make_search(n_steps=5, stagnation_window=0), resolve_params(make_base(), {})
+        make_base(),
+        make_search(n_steps=5, stagnation_window=0),
+        resolve_params(make_base(), {}),
     )
     assert spec.stagnation_window == spec.n_steps
 
     kept = trial_spec(
-        make_base(), make_search(n_steps=5, stagnation_window=2), resolve_params(make_base(), {})
+        make_base(),
+        make_search(n_steps=5, stagnation_window=2),
+        resolve_params(make_base(), {}),
     )
     assert kept.stagnation_window == 2
 

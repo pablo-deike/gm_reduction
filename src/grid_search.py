@@ -105,15 +105,19 @@ def describe(search: SearchSpec, base: ExperimentSpec, max_trials: int | None) -
     loss_fns = search.loss_fns if search.loss_fns is not None else base.loss_fns
 
     print(f"\n=== {search.name} (base={search.base}, solver={base.solver}) ===")
-    print(f"  budget: n_steps={n_steps} n_inits={search.n_inits} "
-          f"dims={dims} loss_fns={loss_fns}")
+    print(
+        f"  budget: n_steps={n_steps} n_inits={search.n_inits} "
+        f"dims={dims} loss_fns={loss_fns}"
+    )
     for axis, values in axes.items():
         print(f"  axis    {axis:<20} {values}")
     for axis, reason in dropped.items():
         print(f"  pruned  {axis:<20} ({reason})")
     runs = len(trials) * len(dims) * len(loss_fns) * search.n_inits
-    print(f"  {len(trials)} trials -> {runs} training runs, "
-          f"{len(trials) * len(dims) * len(loss_fns)} rows")
+    print(
+        f"  {len(trials)} trials -> {runs} training runs, "
+        f"{len(trials) * len(dims) * len(loss_fns)} rows"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -233,7 +237,10 @@ def main(argv: list[str] | None = None) -> None:
         )
         df.write_parquet(out)
         failed = sum(1 for r in rows if r["failed"])
-        print(f"Saved {len(rows)} rows to {out}" + (f" ({failed} failed)" if failed else ""))
+        print(
+            f"Saved {len(rows)} rows to {out}"
+            + (f" ({failed} failed)" if failed else "")
+        )
 
 
 if __name__ == "__main__":

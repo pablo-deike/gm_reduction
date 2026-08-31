@@ -56,7 +56,12 @@ DEFAULT_OUT = ROOT / "data" / "reduction_comparison" / "scores.parquet"
 DEFAULT_GRID = [(dim, 5, 2) for dim in DEFAULT_DIMS]
 
 
-def _score(target_params: dict, target: GaussianMixture, gm: GaussianMixture, weight_violation: float = 0.0) -> dict:
+def _score(
+    target_params: dict,
+    target: GaussianMixture,
+    gm: GaussianMixture,
+    weight_violation: float = 0.0,
+) -> dict:
     """ISE/NISE plus the raw overall moments of ``target`` and ``gm``.
 
     Moment-violation metrics are derived from these raw moments in the
@@ -76,7 +81,9 @@ def _score(target_params: dict, target: GaussianMixture, gm: GaussianMixture, we
     }
 
 
-def _run_classical(target: GaussianMixture, k_reduced: int, target_params: dict) -> dict[str, dict]:
+def _run_classical(
+    target: GaussianMixture, k_reduced: int, target_params: dict
+) -> dict[str, dict]:
     """Runnalls, COWA and GMRC are deterministic given ``target`` -- one score each."""
     original = mixture_params(target)
     reduced = {"Runnalls": to_mixture(*runnalls_reduce(*original, k_reduced))}
@@ -106,9 +113,15 @@ def _train(
     runner(reduced_gm, target, l2_divergence, config)
 
     raw = reduced_gm.weights.detach()
-    weight_violation = max(abs(float(raw.sum()) - 1.0), float((-raw).clamp(min=0).max()))
+    weight_violation = max(
+        abs(float(raw.sum()) - 1.0), float((-raw).clamp(min=0).max())
+    )
     weights = raw.clamp(min=0.0)
-    gm = to_mixture(weights / weights.sum(), reduced_gm.means.detach(), reduced_gm.covariances.detach())
+    gm = to_mixture(
+        weights / weights.sum(),
+        reduced_gm.means.detach(),
+        reduced_gm.covariances.detach(),
+    )
     return gm, weight_violation
 
 
@@ -124,7 +137,11 @@ def _run_gradient(
     """One Adam and one LBFGS run, both starting from the same random init."""
     dim = target.dim
     adam_gm, adam_wv = _train(
-        run_training, GaussianMixture.random(k_reduced, dim, seed=seed), target, n_steps=n_steps, lr_primal=lr_primal
+        run_training,
+        GaussianMixture.random(k_reduced, dim, seed=seed),
+        target,
+        n_steps=n_steps,
+        lr_primal=lr_primal,
     )
     lbfgs_gm, lbfgs_wv = _train(
         run_training_without_roll,
@@ -155,10 +172,17 @@ def run_config(
     rows = []
     for target_seed in range(base_seed, base_seed + n_targets):
         print(f"  dim={dim} k={k_target}->{k_reduced} target_seed={target_seed}")
-        target = make_demo_target(k_target=k_target, dim=dim, spread=spread, seed=target_seed)
+        target = make_demo_target(
+            k_target=k_target, dim=dim, spread=spread, seed=target_seed
+        )
         target_params = extract_gm_params(target)
 
-        common = {"dim": dim, "k_target": k_target, "k_reduced": k_reduced, "target_seed": target_seed}
+        common = {
+            "dim": dim,
+            "k_target": k_target,
+            "k_reduced": k_reduced,
+            "target_seed": target_seed,
+        }
 
         for method, scores in _run_classical(target, k_reduced, target_params).items():
             rows.append({**common, "method": method, "init_seed": None, **scores})
@@ -173,31 +197,88 @@ def run_config(
                 seed=target_seed * 1000 + init_seed,
             )
             for method, scores in gradient_scores.items():
-                rows.append({**common, "method": method, "init_seed": init_seed, **scores})
+                rows.append(
+                    {**common, "method": method, "init_seed": init_seed, **scores}
+                )
     return rows
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Generate the reduction-method comparison dataset.")
-    parser.add_argument("--dims", type=int, nargs="+", default=None, help="Override the dims to sweep (default: 1-5).")
-    parser.add_argument("--k-target", type=int, default=None, help="Override k_target for every config (default: 5).")
-    parser.add_argument("--k-reduced", type=int, default=None, help="Override k_reduced for every config (default: 2).")
-    parser.add_argument("--n-targets", type=int, default=10, help="Random targets per config (default: 10).")
-    parser.add_argument("--n-inits", type=int, default=10, help="Random inits per target per gradient method (default: 10).")
-    parser.add_argument("--n-steps", type=int, default=300, help="Training steps per gradient run (default: 300).")
-    parser.add_argument("--lr-primal", type=float, default=1e-2, help="Primal learning rate (default: 1e-2).")
-    parser.add_argument("--spread", type=float, default=4.0, help="Target component spread, see make_demo_target (default: 4.0).")
-    parser.add_argument("--base-seed", type=int, default=0, help="First target seed; targets use base_seed..base_seed+n_targets-1 (default: 0).")
+    parser = argparse.ArgumentParser(
+        description="Generate the reduction-method comparison dataset."
+    )
+    parser.add_argument(
+        "--dims",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Override the dims to sweep (default: 1-5).",
+    )
+    parser.add_argument(
+        "--k-target",
+        type=int,
+        default=None,
+        help="Override k_target for every config (default: 5).",
+    )
+    parser.add_argument(
+        "--k-reduced",
+        type=int,
+        default=None,
+        help="Override k_reduced for every config (default: 2).",
+    )
+    parser.add_argument(
+        "--n-targets",
+        type=int,
+        default=10,
+        help="Random targets per config (default: 10).",
+    )
+    parser.add_argument(
+        "--n-inits",
+        type=int,
+        default=10,
+        help="Random inits per target per gradient method (default: 10).",
+    )
+    parser.add_argument(
+        "--n-steps",
+        type=int,
+        default=300,
+        help="Training steps per gradient run (default: 300).",
+    )
+    parser.add_argument(
+        "--lr-primal",
+        type=float,
+        default=1e-2,
+        help="Primal learning rate (default: 1e-2).",
+    )
+    parser.add_argument(
+        "--spread",
+        type=float,
+        default=4.0,
+        help="Target component spread, see make_demo_target (default: 4.0).",
+    )
+    parser.add_argument(
+        "--base-seed",
+        type=int,
+        default=0,
+        help="First target seed; targets use base_seed..base_seed+n_targets-1 (default: 0).",
+    )
     args = parser.parse_args(argv)
     if args.dims is not None:
-        directory = ROOT / "data" / "reduction_comparison" / f"scores_{'_'.join(map(str, args.dims))}.parquet"
+        directory = (
+            ROOT
+            / "data"
+            / "reduction_comparison"
+            / f"scores_{'_'.join(map(str, args.dims))}.parquet"
+        )
     else:
         directory = DEFAULT_OUT
 
     if args.dims is not None:
         grid = [(dim, args.k_target or 5, args.k_reduced or 2) for dim in args.dims]
     elif args.k_target is not None or args.k_reduced is not None:
-        grid = [(dim, args.k_target or 5, args.k_reduced or 2) for dim, _, _ in DEFAULT_GRID]
+        grid = [
+            (dim, args.k_target or 5, args.k_reduced or 2) for dim, _, _ in DEFAULT_GRID
+        ]
     else:
         grid = DEFAULT_GRID
 
