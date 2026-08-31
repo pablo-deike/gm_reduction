@@ -11,15 +11,14 @@ from dataclasses import replace
 import pytest
 
 from src.experiments import ExperimentSpec, load_experiments
-from src.grid_search import (
+from src.grid_search import expand_trials, run_search
+from src.search_core import (
     PENALTY_AXES,
     SPEC_AXES,
     SearchSpec,
     build_axes,
-    expand_trials,
     load_searches,
     resolve_params,
-    run_search,
     searched_columns,
     trial_spec,
     with_lambdas,
@@ -306,7 +305,7 @@ def test_a_crashing_trial_is_recorded_and_the_sweep_continues(monkeypatch):
     def boom(*args, **kwargs):
         raise RuntimeError("cholesky exploded")
 
-    monkeypatch.setattr("src.grid_search.run_grid", boom)
+    monkeypatch.setattr("src.search_core.run_grid", boom)
     base = make_base()
     search = make_search(grid={"lr_primal": [0.001, 0.01]}, dims=[1], loss_fns=["l2"])
 

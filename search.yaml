@@ -13,6 +13,12 @@
 #   penalty_violation_tolerance  same, and also dropped when every growth factor is 1.0
 #   lambda                     kept only if the base has a soft constraint
 #
+# An axis is either a list of values or a {low, high, log} range. Lists work under
+# both drivers; ranges are sampled, so they only work under
+# `python -m src.optuna_search` (the grid driver rejects them by name). An Optuna
+# entry also takes `sampler` (tpe / random), `n_trials` per (dim, loss_fn) study and
+# `feasibility_tolerance`.
+#
 # `lambda` is either a flat list (one axis, applied to every soft constraint) or a
 # map {constraint_name: [...]} (one axis per named constraint, using the constraint
 # keys from experiments.yaml).
@@ -101,3 +107,28 @@ penalty_schedule_tuning:
     penalty_growth_factor:       [1.0, 1.01, 1.05, 1.2]
     penalty_violation_tolerance: [1.0e-4, 1.0e-2]
     lr_dual:                     [0.01, 0.1]
+
+# Optuna/TPE over continuous ranges: the same knobs as penalty_schedule_tuning above,
+# but sampled on a log scale rather than pinned to two or four fixed points. TPE
+# minimises the final divergence while Optuna's constraints_func keeps it honest about
+# the hard weight/moment constraints, so an infeasible configuration cannot "win" by
+# abandoning the simplex. One study per (dim, loss_fn).
+penalty_schedule_optuna:
+  base: hard_moments
+  sampler: tpe
+  n_trials: 40
+  n_steps: 100
+  n_inits: 3
+  dims: [1, 3]
+  loss_fns: [l2, jr2, cs]
+  stagnation_window: 0
+  # 1e-4 on the moment constraints is unreachable for this base; 1e-2 is a
+  # tolerance real runs actually cross, which is what makes constraints_func
+  # informative rather than "every trial equally infeasible".
+  feasibility_tolerance: 1.0e-2
+  grid:
+    lr_primal:                   {low: 1.0e-4, high: 1.0e-1, log: true}
+    lr_dual:                     {low: 1.0e-4, high: 1.0, log: true}
+    penalty_coefficient:         {low: 0.01, high: 100.0, log: true}
+    penalty_growth_factor:       {low: 1.0, high: 1.3}
+    penalty_violation_tolerance: [1.0e-4, 1.0e-2]

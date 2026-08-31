@@ -22,6 +22,7 @@ dev = [
     "pytest-cov>=7.0.0",
 	"polars",
 	"ruff",
+	"optuna",
 ]
 
 [tool.uv.sources]
