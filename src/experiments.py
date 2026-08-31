@@ -35,6 +35,7 @@ Schema of one manifest entry::
       lr_primal: 0.001              # optional, default 1e-3
       penalty_coefficient: 1.0      # optional, default 1.0
       dims: [1, 2, 3]               # optional, default [1, 2, 3]
+      stagnation_window: 3          # optional, default 3; early-stop window (src.run --stagnation-window overrides)
       constraints:
         sum_one:      {type: sum_to_one,       kind: hard}
         positive:     {type: weights_positive, kind: hard}
@@ -96,7 +97,7 @@ SOLVERS: dict[str, Callable[..., TrainingHistory]] = {
     "adam": run_training,
     "adam_unrolled": run_training_unrolled,
     "lbfgs": run_training_without_roll,
-    "lbfgs_softmax": run_training_softmax_without_roll
+    "lbfgs_softmax": run_training_softmax_without_roll,
 }
 
 # Hard constraint builders keyed by constraint `type`. They receive the current
@@ -105,7 +106,9 @@ _HARD_BUILDERS: dict[str, Callable[[int, int, bool], HardConstraintSpec]] = {
     "sum_to_one": lambda dim, k_reduced, equality: (
         sum_to_one_equality_hard() if equality else sum_to_one_hard()
     ),
-    "weights_positive": lambda dim, k_reduced, equality: weights_positive_hard(k_reduced),
+    "weights_positive": lambda dim, k_reduced, equality: weights_positive_hard(
+        k_reduced
+    ),
     "first_moment": lambda dim, k_reduced, equality: first_moment_match_hard(dim),
     "second_moment": lambda dim, k_reduced, equality: second_moment_match_hard(dim),
 }
@@ -140,6 +143,7 @@ class ExperimentSpec:
     augmented: bool = False
     lr_primal: float = 1e-3
     penalty_coefficient: float = 1.0
+    stagnation_window: int = 3
     dims: list[int] = field(default_factory=lambda: list(DEFAULT_DIMS))
 
     def __post_init__(self) -> None:
@@ -200,6 +204,7 @@ def make_config_factory(
             lr_primal=spec.lr_primal,
             use_augmented_lagrangian=spec.augmented,
             penalty_coefficient=spec.penalty_coefficient,
+            stagnation_window=spec.stagnation_window,
         )
 
     return make_config

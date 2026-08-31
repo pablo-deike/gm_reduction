@@ -71,6 +71,34 @@ def extract_gm_params(gm: GaussianMixture) -> dict:
     }
 
 
+def _loss_stagnated(
+    history: list[float], *, window: int = 3, rel_tol: float = 1e-6
+) -> bool:
+    """True once the divergence has stopped improving.
+
+    Compares the most recent ``window`` divergences against the ``window``
+    immediately before them, pairwise; when every pair matches to ``rel_tol``
+    the run has plateaued and training can stop early. Returns ``False`` until
+    at least ``2 * window`` steps have been recorded, so short runs (the LBFGS
+    loops default to ``n_steps = 50``) still get a few real iterations in.
+    """
+    if len(history) < 2 * window:
+        return False
+    recent, earlier = history[-window:], history[-2 * window : -window]
+    return all(math.isclose(x, y, rel_tol=rel_tol) for x, y in zip(recent, earlier))
+
+
+def _right_pad(series: list[float], length: int) -> None:
+    """Repeat the last value until ``series`` has ``length`` entries.
+
+    No-op when ``series`` is empty or already at least ``length`` long. Used to
+    restore the full ``n_steps`` length after an early stop so every run in a
+    grid sweep stays stackable by ``average_histories``.
+    """
+    if series and len(series) < length:
+        series.extend([series[-1]] * (length - len(series)))
+
+
 def _record_violations(
     reduced_gm: GaussianMixture,
     target_gm: GaussianMixture,
@@ -108,6 +136,8 @@ class TrainingConfig:
         Maximum number of iterations for the inner optimization loop when using Cooper's method. Used for LFBGS solver
     history_size
         Number of past constraint violation values to store for the LFBGS solver. Ignored if not using the LFBGS solver.
+    stagnation_window
+        Half-width of the early-stop window: training stops once the last ``stagnation_window`` recorded divergences each match the ``stagnation_window`` before them to ``rel_tol`` (see ``_loss_stagnated``). The check only engages after ``2 * stagnation_window`` steps, so a larger window both smooths the plateau test and guarantees more real iterations before any early stop. Pass it through ``experiments.yaml`` / ``src.run --stagnation-window`` for CLI sweeps or set it directly on the config in a notebook.
     """
 
     hard_constraints: dict[str, HardConstraintSpec] = field(default_factory=dict)
@@ -120,6 +150,7 @@ class TrainingConfig:
     history_size: int = 10
     use_augmented_lagrangian: bool = False
     penalty_coefficient: float = 1.0
+    stagnation_window: int = 3
 
 
 def run_training(
@@ -140,6 +171,12 @@ def run_training(
     Constraint violation magnitudes are recorded automatically at every step:
     hard constraints store the sum of positive (violated) constraint values,
     soft constraints store the raw penalty value.
+
+    Training stops early once the divergence plateaus: when the last
+    ``config.stagnation_window`` recorded divergences each match the
+    ``config.stagnation_window`` before them to ``rel_tol`` (see ``_loss_stagnated``).
+    Every per-step history is then right-padded with its last value back to
+    ``config.n_steps`` so grid runs stay stackable by ``average_histories``.
     """
     formulation_type = (
         AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
@@ -167,9 +204,8 @@ def run_training(
         ],
         lr=config.lr_primal,
     )
-    step = 0
-    divergence_history: list[float] = [-1] * config.n_steps
-    augmented_loss_history: list[float] = [-1] * config.n_steps
+    divergence_history: list[float] = []
+    augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
         **{name: [] for name in config.soft_constraints},
@@ -184,14 +220,14 @@ def run_training(
         constrained_optimizer = cooper.optim.SimultaneousOptimizer(
             primal_optimizers=primal_optimizer, dual_optimizers=dual_optimizer, cmp=cmp
         )
-        while step < config.n_steps or all(math.isclose(x, y, rel_tol=rel_tol) for x, y in zip(divergence_history[-5:], divergence_history[-10:-5])):
+        for step in range(config.n_steps):
             if step in snapshot_steps:
                 snapshots[step] = extract_gm_params(reduced_gm)
             constrained_optimizer.zero_grad()
             # Reconnect the loss to the trainable Cholesky factor: rebuild the
             # covariances from L each step so grads flow loss -> covariances -> L.
-            reduced_gm.covariances = (
-                lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+            reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                -1, -2
             )
             roll_out = constrained_optimizer.roll(
                 compute_cmp_state_kwargs={
@@ -201,7 +237,7 @@ def run_training(
                 }
             )
             loss = roll_out.cmp_state.loss
-            augmented_loss_history.append(loss.item()) # type: ignore[no-untyped-call]
+            augmented_loss_history.append(loss.item())  # type: ignore[no-untyped-call]
             with torch.no_grad():
                 divergence_history.append(loss_fn(reduced_gm, target_gm).item())
                 _record_violations(
@@ -211,7 +247,10 @@ def run_training(
                     config.soft_constraints,
                     constraint_history,
                 )
-            step += 1
+            if _loss_stagnated(
+                divergence_history, window=config.stagnation_window, rel_tol=rel_tol
+            ):
+                break
     else:
         for step in range(config.n_steps):
             if step in snapshot_steps:
@@ -219,8 +258,8 @@ def run_training(
             primal_optimizer.zero_grad()
             # Reconnect the loss to the trainable Cholesky factor: rebuild the
             # covariances from L each step so grads flow loss -> covariances -> L.
-            reduced_gm.covariances = (
-                lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+            reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                -1, -2
             )
             state = cmp.compute_cmp_state(
                 inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
@@ -228,7 +267,7 @@ def run_training(
             loss = state.loss
             loss.backward()  # type: ignore[no-untyped-call]
             primal_optimizer.step()
-            augmented_loss_history.append(loss.item()) # type: ignore[no-untyped-call]
+            augmented_loss_history.append(loss.item())  # type: ignore[no-untyped-call]
             with torch.no_grad():
                 divergence_history.append(loss_fn(reduced_gm, target_gm).item())
                 _record_violations(
@@ -238,7 +277,17 @@ def run_training(
                     config.soft_constraints,
                     constraint_history,
                 )
-            step += 1
+            if _loss_stagnated(
+                divergence_history, window=config.stagnation_window, rel_tol=rel_tol
+            ):
+                break
+
+    for series in (
+        divergence_history,
+        augmented_loss_history,
+        *constraint_history.values(),
+    ):
+        _right_pad(series, config.n_steps)
 
     reduced_gm.covariances = (
         (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
@@ -259,6 +308,7 @@ def run_training_unrolled(
     target_gm: GaussianMixture,
     loss_fn: Callable[[GaussianMixture, GaussianMixture], torch.Tensor],
     config: TrainingConfig,
+    rel_tol: float = 1e-6,
 ) -> TrainingHistory:
     """``run_training`` with the Cooper machinery written out by hand.
 
@@ -354,8 +404,8 @@ def run_training_unrolled(
             dual_optimizer.zero_grad(set_to_none=True)
         # Reconnect the loss to the trainable Cholesky factor: rebuild the
         # covariances from L each step so grads flow loss -> covariances -> L.
-        prediction_gm.covariances = (
-            lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+        prediction_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+            -1, -2
         )
 
         # --- CMP state: the reported loss f(x) and the raw violations g(x). ---
@@ -408,6 +458,17 @@ def run_training_unrolled(
                 config.soft_constraints,
                 constraint_history,
             )
+        if _loss_stagnated(
+            divergence_history, window=config.stagnation_window, rel_tol=rel_tol
+        ):
+            break
+
+    for series in (
+        divergence_history,
+        augmented_loss_history,
+        *constraint_history.values(),
+    ):
+        _right_pad(series, config.n_steps)
 
     prediction_gm.covariances = (
         (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
@@ -428,6 +489,7 @@ def run_training_without_roll(
     target_gm: GaussianMixture,
     loss_fn: Callable[[GaussianMixture, GaussianMixture], torch.Tensor],
     config: TrainingConfig,
+    rel_tol: float = 1e-6,
 ) -> TrainingHistory:
     """Run LBFGS training to minimise ``loss_fn(reduced_gm, target_gm)``.
 
@@ -561,6 +623,21 @@ def run_training_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
+        # LBFGS reaches a bit-exact fixed point in a handful of outer steps, so a
+        # flat divergence window is a reliable stop signal. The dual phase may still
+        # be nudging the multipliers here — the break watches the divergence only,
+        # as in ``run_training``.
+        if _loss_stagnated(
+            divergence_history, window=config.stagnation_window, rel_tol=rel_tol
+        ):
+            break
+
+    for series in (
+        divergence_history,
+        augmented_loss_history,
+        *constraint_history.values(),
+    ):
+        _right_pad(series, config.n_steps)
 
     reduced_gm.covariances = (
         (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
@@ -575,11 +652,13 @@ def run_training_without_roll(
         snapshots=snapshots,
     )
 
+
 def run_training_softmax_without_roll(
     reduced_gm: GaussianMixture,
     target_gm: GaussianMixture,
     loss_fn: Callable[[GaussianMixture, GaussianMixture], torch.Tensor],
     config: TrainingConfig,
+    rel_tol: float = 1e-6,
 ) -> TrainingHistory:
     """Run LBFGS training to minimise ``loss_fn(reduced_gm, target_gm)``.
 
@@ -631,9 +710,7 @@ def run_training_softmax_without_roll(
     # constraints map, which omits both).
     train_weights = reduced_gm.weights.requires_grad
     smax_reduced = Softmax(dim=0)
-    weights_raw = (
-        torch.log(reduced_gm.weights).detach().requires_grad_(train_weights)
-    )
+    weights_raw = torch.log(reduced_gm.weights).detach().requires_grad_(train_weights)
     primal_optimizer = torch.optim.LBFGS(
         [
             p
@@ -725,7 +802,21 @@ def run_training_softmax_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
+        # LBFGS reaches a bit-exact fixed point in a handful of outer steps, so a
+        # flat divergence window is a reliable stop signal. The dual phase may still
+        # be nudging the multipliers here — the break watches the divergence only,
+        # as in ``run_training``.
+        if _loss_stagnated(
+            divergence_history, window=config.stagnation_window, rel_tol=rel_tol
+        ):
+            break
 
+    for series in (
+        divergence_history,
+        augmented_loss_history,
+        *constraint_history.values(),
+    ):
+        _right_pad(series, config.n_steps)
 
     reduced_gm.covariances = (
         (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
@@ -742,4 +833,3 @@ def run_training_softmax_without_roll(
         all_final_params=[extract_gm_params(reduced_gm)],
         snapshots=snapshots,
     )
-

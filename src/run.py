@@ -52,10 +52,13 @@ def run_experiment(
     n_inits: int = 10,
     dims: list[int] | None = None,
     n_steps: int | None = None,
+    stagnation_window: int | None = None,
 ) -> Path:
     """Run one experiment and save its results (Parquet). Returns the output path."""
     if n_steps is not None:
         spec.n_steps = n_steps
+    if stagnation_window is not None:
+        spec.stagnation_window = stagnation_window
     run_dims = dims if dims is not None else spec.dims
 
     make_config = make_config_factory(spec, k_reduced=k_reduced)
@@ -106,6 +109,12 @@ def _build_parser(experiments: dict[str, ExperimentSpec]) -> argparse.ArgumentPa
     )
     parser.add_argument(
         "--n-steps", type=int, default=None, help="Override n_steps for this run."
+    )
+    parser.add_argument(
+        "--stagnation-window",
+        type=int,
+        default=None,
+        help="Override the early-stop window (TrainingConfig.stagnation_window).",
     )
     parser.add_argument(
         "--dims",
@@ -169,6 +178,7 @@ def main(argv: list[str] | None = None) -> None:
             n_inits=args.n_inits,
             dims=args.dims,
             n_steps=args.n_steps,
+            stagnation_window=args.stagnation_window,
             k_target=args.k_target,
             k_reduced=args.k_reduced,
         )
