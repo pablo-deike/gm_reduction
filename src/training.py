@@ -9,6 +9,9 @@ import cooper
 import torch
 from torch.nn import Softmax
 from cooper.formulations import AugmentedLagrangian, Lagrangian  # type: ignore[attr-defined]
+from cooper.penalty_coefficients import (  # type: ignore[attr-defined]
+    MultiplicativePenaltyCoefficientUpdater,
+)
 
 from gmtorch._gaussian_mixture import GaussianMixture
 from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpec
@@ -30,10 +33,21 @@ class TrainingHistory:
         Bare divergence at each step (no constraint penalties).
     augmented_loss
         Total loss including soft-constraint penalties at each step.
+    steps_run
+        Number of steps actually executed before the early stop, recorded
+        *before* the histories are right-padded back to ``config.n_steps``.
+        Equal to ``config.n_steps`` when the run used its whole budget, so a
+        smaller value is the signal that the divergence plateaued early.
     constraint_violations
         Per-step violation magnitude for each named constraint.
         Hard constraints: sum of positive (violated) constraint values.
         Soft constraints: raw penalty value.
+    penalty_coefficients
+        Per-step value of the augmented-Lagrangian penalty ρ for each hard
+        constraint, recorded *before* that step's schedule update so the value
+        is the one actually in force during the step. Empty unless the run used
+        ``use_augmented_lagrangian`` (the plain Lagrangian has no ρ); a flat
+        series means ``penalty_growth_factor`` left the schedule switched off.
     all_final_params
         Final reduced GM parameters from every random initialisation,
         each stored as ``{"n_components", "dim", "weights", "means",
@@ -54,7 +68,9 @@ class TrainingHistory:
 
     divergence: list[float]
     augmented_loss: list[float]
+    steps_run: int = 0
     constraint_violations: dict[str, list[float]] = field(default_factory=dict)
+    penalty_coefficients: dict[str, list[float]] = field(default_factory=dict)
     all_final_params: list[dict] = field(default_factory=list)
     target_params: dict | None = None
     snapshots: dict[int, dict] = field(default_factory=dict)
@@ -114,6 +130,53 @@ def _record_violations(
         violations[name].append(spec.fn(reduced_gm, target_gm).item())
 
 
+def _penalty_history(cmp: GmOptimizer) -> dict[str, list[float]]:
+    """Empty per-constraint ρ series, for the hard constraints that carry a penalty.
+
+    Only the augmented Lagrangian attaches a ``penalty_coefficient`` to its
+    constraints, so this is empty for the plain Lagrangian and there is nothing
+    to record or update.
+    """
+    return {
+        name: []
+        for name, constraint in cmp.hard_constraints.items()
+        if constraint.penalty_coefficient is not None
+    }
+
+
+def _record_penalties(cmp: GmOptimizer, penalties: dict[str, list[float]]) -> None:
+    """Append the current ρ of every tracked hard constraint."""
+    for name in penalties:
+        penalties[name].append(
+            cmp.hard_constraints[name].penalty_coefficient().item()  # type: ignore[misc]
+        )
+
+
+def _make_penalty_updater(
+    config: "TrainingConfig",
+) -> MultiplicativePenaltyCoefficientUpdater | None:
+    """The ρ schedule for this config, or ``None`` when it is switched off.
+
+    Cooper's multiplicative updater (Nocedal & Wright, Algorithm 17.4) multiplies ρ
+    by ``penalty_growth_factor`` on every step where a constraint's violation still
+    exceeds ``penalty_violation_tolerance``, and leaves it alone once the constraint
+    is satisfied to tolerance. ``has_restart=False`` keeps the growth monotone —
+    with a restart, ρ would snap back to its initial value the moment an inequality
+    became feasible, which for weights hovering on the simplex boundary means it
+    never accumulates.
+
+    A ``penalty_growth_factor`` of 1.0 (the default) is the previous behaviour:
+    ρ stays at ``penalty_coefficient`` for the whole run.
+    """
+    if not config.use_augmented_lagrangian or config.penalty_growth_factor == 1.0:
+        return None
+    return MultiplicativePenaltyCoefficientUpdater(
+        growth_factor=config.penalty_growth_factor,
+        violation_tolerance=config.penalty_violation_tolerance,
+        has_restart=False,
+    )
+
+
 @dataclass
 class TrainingConfig:
     """
@@ -136,6 +199,12 @@ class TrainingConfig:
         Maximum number of iterations for the inner optimization loop when using Cooper's method. Used for LFBGS solver
     history_size
         Number of past constraint violation values to store for the LFBGS solver. Ignored if not using the LFBGS solver.
+    penalty_coefficient
+        Initial value of the augmented-Lagrangian quadratic penalty ρ. Ignored unless ``use_augmented_lagrangian``.
+    penalty_growth_factor
+        Multiplier applied to ρ on each step where a constraint is still violated by more than ``penalty_violation_tolerance`` (Nocedal & Wright, Algorithm 17.4). ``1.0`` (the default) holds ρ constant, which is the behaviour of a run with no schedule; a value like ``1.05`` grows ρ until the constraint binds. Ignored unless ``use_augmented_lagrangian``.
+    penalty_violation_tolerance
+        Violation below which a constraint counts as satisfied and its ρ stops growing.
     stagnation_window
         Half-width of the early-stop window: training stops once the last ``stagnation_window`` recorded divergences each match the ``stagnation_window`` before them to ``rel_tol`` (see ``_loss_stagnated``). The check only engages after ``2 * stagnation_window`` steps, so a larger window both smooths the plateau test and guarantees more real iterations before any early stop. Pass it through ``experiments.yaml`` / ``src.run --stagnation-window`` for CLI sweeps or set it directly on the config in a notebook.
     """
@@ -150,6 +219,8 @@ class TrainingConfig:
     history_size: int = 10
     use_augmented_lagrangian: bool = False
     penalty_coefficient: float = 1.0
+    penalty_growth_factor: float = 1.0
+    penalty_violation_tolerance: float = 1e-4
     stagnation_window: int = 3
 
 
@@ -210,6 +281,8 @@ def run_training(
         **{name: [] for name in config.hard_constraints},
         **{name: [] for name in config.soft_constraints},
     }
+    penalty_history = _penalty_history(cmp)
+    penalty_updater = _make_penalty_updater(config)
     snapshot_steps = set(config.snapshot_steps or ())
     snapshots: dict[int, dict] = {}
 
@@ -247,6 +320,11 @@ def run_training(
                     config.soft_constraints,
                     constraint_history,
                 )
+                # Record ρ *before* growing it, so the series shows the value that
+                # was actually in force during this step.
+                _record_penalties(cmp, penalty_history)
+            if penalty_updater is not None:
+                penalty_updater.step(roll_out.cmp_state.observed_constraints)
             if _loss_stagnated(
                 divergence_history, window=config.stagnation_window, rel_tol=rel_tol
             ):
@@ -282,10 +360,12 @@ def run_training(
             ):
                 break
 
+    steps_run = len(divergence_history)
     for series in (
         divergence_history,
         augmented_loss_history,
         *constraint_history.values(),
+        *penalty_history.values(),
     ):
         _right_pad(series, config.n_steps)
 
@@ -297,7 +377,9 @@ def run_training(
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
+        steps_run=steps_run,
         constraint_violations=constraint_history,
+        penalty_coefficients=penalty_history,
         all_final_params=[extract_gm_params(reduced_gm)],
         snapshots=snapshots,
     )
@@ -463,6 +545,7 @@ def run_training_unrolled(
         ):
             break
 
+    steps_run = len(divergence_history)
     for series in (
         divergence_history,
         augmented_loss_history,
@@ -478,6 +561,7 @@ def run_training_unrolled(
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
+        steps_run=steps_run,
         constraint_violations=constraint_history,
         all_final_params=[extract_gm_params(prediction_gm)],
         snapshots=snapshots,
@@ -558,6 +642,8 @@ def run_training_without_roll(
         **{name: [] for name in config.hard_constraints},
         **{name: [] for name in config.soft_constraints},
     }
+    penalty_history = _penalty_history(cmp)
+    penalty_updater = _make_penalty_updater(config)
     snapshot_steps = set(config.snapshot_steps or ())
     snapshots: dict[int, dict] = {}
 
@@ -623,6 +709,13 @@ def run_training_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
+            # Record ρ *before* growing it, so the series shows the value that was
+            # actually in force during this step.
+            _record_penalties(cmp, penalty_history)
+        # ρ is grown last, after the primal and dual steps, so the next outer step
+        # minimises a more strongly penalised Lagrangian.
+        if penalty_updater is not None:
+            penalty_updater.step(cmp_state.observed_constraints)
         # LBFGS reaches a bit-exact fixed point in a handful of outer steps, so a
         # flat divergence window is a reliable stop signal. The dual phase may still
         # be nudging the multipliers here — the break watches the divergence only,
@@ -632,10 +725,12 @@ def run_training_without_roll(
         ):
             break
 
+    steps_run = len(divergence_history)
     for series in (
         divergence_history,
         augmented_loss_history,
         *constraint_history.values(),
+        *penalty_history.values(),
     ):
         _right_pad(series, config.n_steps)
 
@@ -647,7 +742,9 @@ def run_training_without_roll(
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
+        steps_run=steps_run,
         constraint_violations=constraint_history,
+        penalty_coefficients=penalty_history,
         all_final_params=[extract_gm_params(reduced_gm)],
         snapshots=snapshots,
     )
@@ -734,6 +831,8 @@ def run_training_softmax_without_roll(
         **{name: [] for name in config.hard_constraints},
         **{name: [] for name in config.soft_constraints},
     }
+    penalty_history = _penalty_history(cmp)
+    penalty_updater = _make_penalty_updater(config)
     snapshot_steps = set(config.snapshot_steps or ())
     snapshots: dict[int, dict] = {}
 
@@ -802,6 +901,13 @@ def run_training_softmax_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
+            # Record ρ *before* growing it, so the series shows the value that was
+            # actually in force during this step.
+            _record_penalties(cmp, penalty_history)
+        # ρ is grown last, after the primal and dual steps, so the next outer step
+        # minimises a more strongly penalised Lagrangian.
+        if penalty_updater is not None:
+            penalty_updater.step(cmp_state.observed_constraints)
         # LBFGS reaches a bit-exact fixed point in a handful of outer steps, so a
         # flat divergence window is a reliable stop signal. The dual phase may still
         # be nudging the multipliers here — the break watches the divergence only,
@@ -811,10 +917,12 @@ def run_training_softmax_without_roll(
         ):
             break
 
+    steps_run = len(divergence_history)
     for series in (
         divergence_history,
         augmented_loss_history,
         *constraint_history.values(),
+        *penalty_history.values(),
     ):
         _right_pad(series, config.n_steps)
 
@@ -829,7 +937,9 @@ def run_training_softmax_without_roll(
     return TrainingHistory(
         divergence=divergence_history,
         augmented_loss=augmented_loss_history,
+        steps_run=steps_run,
         constraint_violations=constraint_history,
+        penalty_coefficients=penalty_history,
         all_final_params=[extract_gm_params(reduced_gm)],
         snapshots=snapshots,
     )

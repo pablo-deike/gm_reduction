@@ -33,7 +33,12 @@ Schema of one manifest entry::
       solver: adam                  # adam | lbfgs
       augmented: false              # use_augmented_lagrangian
       lr_primal: 0.001              # optional, default 1e-3
-      penalty_coefficient: 1.0      # optional, default 1.0
+      lr_dual: 0.01                 # optional, default 1e-2 (hard constraints only)
+      max_iter: 10                  # optional, default 10 (LBFGS solvers only)
+      history_size: 10              # optional, default 10 (LBFGS solvers only)
+      penalty_coefficient: 1.0      # optional, default 1.0 (initial rho)
+      penalty_growth_factor: 1.05   # optional, default 1.0 = no rho schedule
+      penalty_violation_tolerance: 1.0e-4  # optional, default 1e-4
       dims: [1, 2, 3]               # optional, default [1, 2, 3]
       stagnation_window: 3          # optional, default 3; early-stop window (src.run --stagnation-window overrides)
       constraints:
@@ -142,7 +147,12 @@ class ExperimentSpec:
     solver: str = "adam"
     augmented: bool = False
     lr_primal: float = 1e-3
+    lr_dual: float = 1e-2
+    max_iter: int = 10
+    history_size: int = 10
     penalty_coefficient: float = 1.0
+    penalty_growth_factor: float = 1.0
+    penalty_violation_tolerance: float = 1e-4
     stagnation_window: int = 3
     dims: list[int] = field(default_factory=lambda: list(DEFAULT_DIMS))
 
@@ -202,8 +212,13 @@ def make_config_factory(
             soft_constraints=soft,
             n_steps=spec.n_steps,
             lr_primal=spec.lr_primal,
+            lr_dual=spec.lr_dual,
+            max_iter=spec.max_iter,
+            history_size=spec.history_size,
             use_augmented_lagrangian=spec.augmented,
             penalty_coefficient=spec.penalty_coefficient,
+            penalty_growth_factor=spec.penalty_growth_factor,
+            penalty_violation_tolerance=spec.penalty_violation_tolerance,
             stagnation_window=spec.stagnation_window,
         )
 

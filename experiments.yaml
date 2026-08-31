@@ -9,6 +9,12 @@
 # See src/experiments.py for the full schema and the constraint vocabulary (types:
 # sum_to_one, weights_positive, first_moment, second_moment; kinds: hard / soft;
 # soft takes an optional `lambda`; sum_to_one hard takes an optional `equality: true`).
+# Optimizer knobs, all optional: `lr_primal` (1e-3), `lr_dual` (1e-2, hard
+# constraints only), `max_iter` / `history_size` (10 / 10, LBFGS solvers only),
+# `penalty_coefficient` (initial rho, 1.0) with its growth schedule
+# `penalty_growth_factor` (1.0 = constant rho) and `penalty_violation_tolerance`
+# (1e-4) -- the three penalty knobs apply only when `augmented`. Tune them with
+# `search.yaml` / `python -m src.grid_search`.
 #
 # Experiments sweep dims [1, 2, 3] with 10 random inits.
 
