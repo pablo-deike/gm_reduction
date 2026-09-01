@@ -24,7 +24,12 @@ from src.reduction.ise import ise, j_s, nise
 from src.reduction.kmeans import kl_distance_matrix, kmeans_refine
 from src.reduction.merge import merge_components, merge_pair
 from src.reduction.refine import ise_gradients, refine_ise
-from src.reduction.weights import optimal_weights, solve_weights_qp
+from src.reduction.weights import (
+    optimal_weights,
+    optimal_weights_cs,
+    solve_cs_weights_qp,
+    solve_weights_qp,
+)
 
 __all__ = [
     "cowa",
@@ -38,8 +43,10 @@ __all__ = [
     "merge_pair",
     "nise",
     "optimal_weights",
+    "optimal_weights_cs",
     "refine_ise",
     "runnalls_reduce",
+    "solve_cs_weights_qp",
     "solve_weights_qp",
     "west_step",
 ]

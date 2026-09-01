@@ -58,6 +58,19 @@ lbfgs_smoke_tuning:
     history_size:        [5, 10, 20]
     penalty_coefficient: [0.1, 1.0, 10.0]
 
+adam_smoke_tuning:
+  base: hard_weight_soft_moments
+  n_steps: 20            # the real run uses 50
+  n_inits: 3             # the real run uses 10
+  dims: [1]
+  loss_fns: [l2]
+  stagnation_window: 0
+  grid:
+    lr_primal:           [0.001, 0.01, 0.1]
+    lr_dual:             [0.001, 0.01, 0.1]
+    max_iter:            [5, 10]
+    history_size:        [5, 10, 20]
+    penalty_coefficient: [0.1, 1.0, 10.0]
 # Targets KNOWN_ISSUES.md section 3: hard weight constraints not binding for
 # jr2/cs. Only lr_primal / lr_dual / penalty_coefficient survive pruning here
 # (adam solver, no soft constraints).

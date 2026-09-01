@@ -27,8 +27,13 @@ GMRC's refinement. It is imported back here so this test keeps checking the prim
 loop against an independent optimum, and so the two never drift apart.
 
 If the primal–dual run does not reach the QP optimum, that is a bug or a tolerance
-issue — not a modelling choice. This check is specific to the L2 case: for CS and
-JR the weight problem is generally non-convex.
+issue — not a modelling choice.
+
+This check is L2-specific only in its solver, not in its premise. The CS weight problem
+is *also* exactly solvable: ``D_CS`` is degree-0 homogeneous in the reduced weights, so
+it reduces to a convex QP on the slice ``b.w = 1`` — see ``src.reduction.weights``
+(``optimal_weights_cs``) and ``tests/test_convex_cs_qp.py``. JR2 is the one that stays
+genuinely non-convex in the weights.
 """
 
 import numpy as np
