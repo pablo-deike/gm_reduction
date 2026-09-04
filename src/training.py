@@ -51,9 +51,9 @@ class TrainingHistory:
     all_final_params
         Final reduced GM parameters from every random initialisation,
         each stored as ``{"n_components", "dim", "weights", "means",
-        "covariances"}`` with values as nested Python lists so the
-        history pickles cleanly.  One entry per run; concatenated across
-        runs by ``average_histories``.
+        "covariances"}`` with values as nested Python lists so the history
+        serialises to Parquet as plain data.  One entry per run; concatenated
+        across runs by ``average_histories``.
     target_params
         Target GM parameters in the same format, set by ``run_grid``
         after aggregation so it is available alongside
@@ -77,7 +77,7 @@ class TrainingHistory:
 
 
 def extract_gm_params(gm: GaussianMixture) -> dict:
-    """Return GM parameters as a plain-Python dict that pickles cleanly."""
+    """Return GM parameters as a plain-Python dict, ready for Parquet via ``results_io``."""
     return {
         "n_components": gm.n_components,
         "dim": gm.dim,

@@ -32,7 +32,7 @@ uv run python -m src.run --list
 
 # Run one (or several) by name
 uv run python -m src.run hard_moments
-uv run python -m src.run hard_moments lbfgs_hard_weight
+uv run python -m src.run hard_moments lbfgs_hard_weight_l2
 
 # Run all of them
 uv run python -m src.run --all
@@ -58,13 +58,44 @@ is needed. New constraint *types* go in the registry in `src/experiments.py`.
 ### Constraint search
 
 The exhaustive sweep over all 16 hard/soft constraint combinations is a separate
-script (it produces a parquet rather than per-experiment pickles):
+script (it writes a single parquet rather than one result file per experiment):
 
 ```bash
 uv run python src/optimizer_training_constraint_search.py
 ```
 
 Results land in `data/constraint_search_results.parquet`.
+
+### Hyperparameter searches
+
+Searches are declared in [`search.yaml`](search.yaml) and shared by two drivers —
+an exhaustive grid and an Optuna sampler. Each entry names a `base` experiment
+from `experiments.yaml` and the axes to vary.
+
+```bash
+uv run python -m src.grid_search --list
+uv run python -m src.grid_search lbfgs_moments_tuning --dry-run   # axes + trial count only
+uv run python -m src.grid_search lbfgs_moments_tuning --max-trials 20
+
+uv run python -m src.optuna_search --list
+uv run python -m src.optuna_search penalty_schedule_optuna --n-trials 40
+```
+
+To add a search, append an entry to `search.yaml` — no new Python file is needed.
+
+### Comparing reduction methods
+
+Two standalone scripts produce comparison datasets. Both write **data only**;
+plotting happens separately in a notebook.
+
+```bash
+# Classical (Runnalls/COWA/GMRC) vs. gradient (Adam/LBFGS)
+uv run python -m src.run_reduction_comparison
+
+# Exact optimum of the weights-only (convex) problem — the ground truth to
+# score gradient runs against. Does not train.
+uv run python -m src.run_convex_weights
+```
 
 ### Toy problems (notebooks)
 
@@ -80,7 +111,7 @@ uv run jupyter lab notebooks/toy_reduction.ipynb
 After running experiments, generate all figures from saved results:
 
 ```bash
-uv run python src/plot_training_results.py           # plots all .pkl experiment results
+uv run python src/plot_training_results.py           # plots all experiment result parquets
 uv run python src/plot_constraint_search_results.py  # plots constraint search parquet
 ```
 
@@ -90,7 +121,7 @@ Figures are saved to the mirrored `figures/` tree.
 
 `plot_training_results.py` accepts one or more positional filters to plot only
 selected results. Each filter matches either a **directory segment** under
-`data/` or a **file stem** (the `.pkl` filename without extension):
+`data/` or a **file stem** (the `.parquet` filename without extension):
 
 ```bash
 # By directory segment (any contiguous part of the path under data/)
@@ -98,19 +129,49 @@ uv run python src/plot_training_results.py lbfgs
 uv run python src/plot_training_results.py k5_to_k2/lbfgs
 uv run python src/plot_training_results.py deep_training/l2
 
-# By file stem (plots every matching pickle, in any subdir)
+# By file stem (plots every matching file, in any subdir)
 uv run python src/plot_training_results.py reduction_hard_moments
 
 # Multiple filters at once
 uv run python src/plot_training_results.py lbfgs deep_training/l2
 ```
 
-Add `--ignore-errors` to skip any pickle that fails to load or plot instead of
+Add `--ignore-errors` to skip any file that fails to load or plot instead of
 crashing:
 
 ```bash
 uv run python src/plot_training_results.py --ignore-errors
 ```
+
+## Data outputs
+
+| Path | Written by | Contents |
+| --- | --- | --- |
+| `data/k{a}_to_k{b}/<method>/<stem>.parquet` | `src.run` | One row per `(dim, loss_fn)`: the per-step `divergence` and `augmented_loss` curves, per-constraint violations, and the final/target GM parameters. |
+| `data/grid_search/<stem>.parquet` | `src.grid_search` | One row per `(trial_id, dim, loss_fn)`: every hyperparameter (searched or not) plus that trial's curves and `final_divergence`. |
+| `data/optuna_search/<stem>.parquet` | `src.optuna_search` | Same schema plus `sampler`, `objective`, `feasible`, `trial_state`. |
+| `data/reduction_comparison/scores.parquet` | `src.run_reduction_comparison` | One row per `(config, method, init_seed)`: ISE, NISE, weight-simplex violation, and raw moments for classical vs. gradient methods. |
+| `data/convex_weights/k{a}_to_k{b}.parquet` | `src.run_convex_weights` | The exact solution of the weights-only (convex) problem — see below. |
+| `data/constraint_search_results.parquet` | `src.optimizer_training_constraint_search` | One row per `(combo, dim, loss_fn, step)` over all 16 hard/soft constraint combinations. |
+
+### `data/convex_weights/`
+
+Ground truth for the weights-only problem: means and covariances frozen, so the
+optimum is computable rather than approached. One row per `(dim, k_target, k_reduced,
+target_seed, init_seed, divergence)`. Beyond the key columns:
+
+| Column | What it is / why it's saved |
+| --- | --- |
+| `optimum` | The exact global minimum of that divergence for those frozen components. The reference value a gradient run is scored against. |
+| `weights` | The weight vector achieving it. |
+| `means`, `covariances` | The frozen components verbatim, so a comparison script can rebuild the *identical* problem without relying on the RNG reproducing the same init. |
+| `h1_cond`, `h1_eigmin` | Condition number and smallest eigenvalue of the Gram matrix `H₁` of the frozen components. Convexity makes the optimal **value** unique, but the optimal **weights** only when `H₁ ≻ 0`; near-duplicate components make `H₁` singular and the argmin a whole face. Filter on these before treating a weight mismatch as a defect. `h1_cond` is scale-free, `h1_eigmin` is not — use `h1_cond` across dimensions. |
+| `failed` | The configuration raised; the sweep continued. |
+
+The target of any row is reproducible via
+`make_demo_target(k_target=…, dim=…, spread=…, seed=target_seed)`. This script does
+**not** train — comparing against the gradient methods belongs in a separate
+script/notebook.
 
 ## Variables and other theoretical details
 The variables in the code and in the paper have different names. The following table maps the paper's notation to the code's variable names:
@@ -128,4 +189,11 @@ uv run pytest
 
 ## Adding a new experiment subdirectory
 
-Edit `dirs.json` to add entries under `"data"` and/or `"figures"`, then re-run `python setup_dirs.py`.
+Edit [`dirs.json`](dirs.json), then re-run `python setup_dirs.py`:
+
+- `"experiments"` maps an experiment's `subdir` key to a path, and gets a directory
+  under **both** `data/k{a}_to_k{b}/` and `figures/k{a}_to_k{b}/`.
+- `"figures_extra"` is a plain list of paths created under `figures/` only.
+
+`setup_dirs.py` materialises the tree for the default component counts (read from
+`src/run.py`); runs with other counts create their directories on demand.
