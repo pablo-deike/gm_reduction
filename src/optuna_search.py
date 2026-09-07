@@ -82,6 +82,18 @@ def suggest(trial: optuna.Trial, axis: str, spec: list | dict):
     return trial.suggest_float(axis, float(low), float(high), log=log)
 
 
+def _show(params: dict) -> str:
+    """One-line ``k=v`` rendering of a trial's parameters.
+
+    ``:g`` keeps the numeric axes short, but the generator axes are names, so only
+    numbers go through it.
+    """
+    return " ".join(
+        f"{k}={v:g}" if isinstance(v, (int, float)) else f"{k}={v}"
+        for k, v in params.items()
+    )
+
+
 def _constraints_of(row: dict, tolerance: float) -> list[float]:
     """Hard-constraint violations of a finished trial, shifted so <= 0 means feasible."""
     return [
@@ -134,8 +146,7 @@ def run_study(
         params = resolve_params(
             base, {axis: suggest(trial, axis, spec) for axis, spec in axes.items()}
         )
-        shown = " ".join(f"{k}={trial.params[k]:g}" for k in trial.params)
-        print(f"[trial {trial.number + 1:3d}/{n_trials}] {shown}")
+        print(f"[trial {trial.number + 1:3d}/{n_trials}] {_show(trial.params)}")
         row = run_one_trial(cell, base, trial.number, params, searched)[0]
         rows.append(row)
 
@@ -211,13 +222,13 @@ def _report_best(study: optuna.Study, search: SearchSpec, n_hard: int) -> None:
         )
         print(
             f"  best *infeasible* trial {loose.number}: divergence={loose.value:.6g}  "
-            + " ".join(f"{k}={v:g}" for k, v in loose.params.items())
+            + _show(loose.params)
         )
         return
 
     print(
         f"  best feasible: trial {best.number} divergence={best.value:.6g}  "
-        + " ".join(f"{k}={v:g}" for k, v in best.params.items())
+        + _show(best.params)
     )
 
 

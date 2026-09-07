@@ -271,3 +271,39 @@ lbfgs_softmax_weight_hard_moments_l2:
   constraints:
     first_moment:  {type: first_moment,     kind: hard}
     second_moment: {type: second_moment,    kind: hard}
+
+# --- generated data (see generators.yaml) ----------------------------------
+# These name a `target_gen` / `init_gen` instead of the default random draw, and
+# land in data/k{a}_to_k{b}/<method>/<target_gen>/<stem>.parquet. The entries above
+# keep the historical GaussianMixture.random draw and their original paths.
+
+shaped_hard_moments:
+  title: 'Shaped Target (line / circle), Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lagrangian
+  stem: reduction_hard_moments
+  n_steps: 100
+  loss_fns: [l2, jr2, cs]
+  augmented: true
+  target_gen: demo_circle
+  init_gen: init_spread
+  dims: [2, 3]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+hexagon_hard_weight_soft_moments:
+  title: 'Hexagonal Target, Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
+  subdir: lagrangian
+  stem: reduction_hard_weight_soft_moments
+  n_steps: 100
+  loss_fns: [l2, jr2, cs]
+  target_gen: demo_hexagon
+  init_gen: init_spread
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard, equality: true}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
+    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}

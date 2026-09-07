@@ -4,9 +4,11 @@ from collections.abc import Callable
 
 import numpy as np
 import matplotlib.pyplot as plt
+import torch
 
 from gmtorch._gaussian_mixture import GaussianMixture
 from src import plot_style  # noqa: F401  (registers the thesis font on import)
+from src.generators import GeneratorSpec
 from src.training import (
     TrainingConfig,
     TrainingHistory,
@@ -132,6 +134,8 @@ def run_grid(
     fn_run: Callable[..., TrainingHistory] = run_training,
     n_inits: int = 10,
     seed: int = 0,
+    target_gen: GeneratorSpec | None = None,
+    init_gen: GeneratorSpec | None = None,
 ) -> dict[tuple[int, str], TrainingHistory]:
     """Run training over every (dim, loss_fn) pair and average across random initialisations.
 
@@ -140,21 +144,43 @@ def run_grid(
     make_config
         Called with the current ``dim`` and returns the ``TrainingConfig`` for that run.
         Use this to set constraints that depend on dimensionality (e.g. ``first_moment_match_hard(dim)``).
+    target_gen, init_gen
+        Optional ``GeneratorSpec`` (see ``src.generators``) for the target GM and for
+        the reduced-GM initialisations. ``None`` keeps the historical
+        ``GaussianMixture.random`` draw, so existing experiments are unaffected.
+
+    Determinism differs slightly between the two paths. ``GaussianMixture.random``
+    consumes torch's global RNG, so the unseeded initialisations form one stream and
+    each loss function sees *different* draws; a generated ``init_gen`` is seeded per
+    ``(seed, dim, init)`` instead, so every loss sees the *same* initialisations and
+    the divergences are compared on identical starting points. Both paths are
+    reproducible and both keep runs sharing ``(dims, loss_fns, n_inits)`` paired.
     """
     results: dict[tuple[int, str], TrainingHistory] = {}
     for dim in dims:
-        target_gm = GaussianMixture.random(n_components=k_target, dim=dim, seed=seed)
+        if target_gen is None:
+            target_gm = GaussianMixture.random(
+                n_components=k_target, dim=dim, seed=seed
+            )
+        else:
+            target_gm = target_gen.build(k=k_target, dim=dim, seed=[seed, dim])
+            # ``GaussianMixture.random(seed=...)`` seeds torch globally, which is what
+            # makes the unseeded draws below reproducible. A generated target never
+            # touches torch's RNG, so seed it here to keep that guarantee.
+            torch.manual_seed(seed)
         target_params = extract_gm_params(target_gm)
         for loss_fn in loss_fns:
             print(f"  dim={dim}, loss={loss_fn.__name__}")
             runs = [
                 fn_run(
-                    GaussianMixture.random(n_components=k_reduced, dim=dim),
+                    GaussianMixture.random(n_components=k_reduced, dim=dim)
+                    if init_gen is None
+                    else init_gen.build(k=k_reduced, dim=dim, seed=[seed, dim, i]),
                     target_gm,
                     loss_fn,
                     make_config(dim),
                 )
-                for _ in range(n_inits)
+                for i in range(n_inits)
             ]
             history = average_histories(runs)
             history.target_params = target_params

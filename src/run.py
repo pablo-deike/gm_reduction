@@ -71,13 +71,22 @@ def run_experiment(
         k_reduced=k_reduced,
         fn_run=spec.run_fn,
         n_inits=n_inits,
+        target_gen=spec.target_generator,
+        init_gen=spec.init_generator,
     )
 
     # Component counts go into the path (k5_to_k2/<method>/) so runs with
     # different counts never overwrite each other; k_target/k_reduced are stored in
-    # the parquet so the plot can compose the "$K=a \to K=b$" title prefix.
+    # the parquet so the plot can compose the "$K=a \to K=b$" title prefix. A
+    # generated target adds one more level (k5_to_k2/<method>/<target_gen>/) so
+    # shapes never overwrite each other, while the stem — and the legacy random
+    # draw's whole path — stays as it was.
     data_dir = (
-        ROOT / "data" / f"k{k_target}_to_k{k_reduced}" / _resolve_subdir(spec.subdir)
+        ROOT
+        / "data"
+        / f"k{k_target}_to_k{k_reduced}"
+        / _resolve_subdir(spec.subdir)
+        / spec.data_subdir
     )
     out_path = save_results(
         data_dir,
@@ -87,6 +96,8 @@ def run_experiment(
         k_target=k_target,
         k_reduced=k_reduced,
         constraint_kinds=constraint_kinds_from_config(make_config(run_dims[0])),
+        target_gen=spec.target_gen,
+        init_gen=spec.init_gen,
     )
     print(f"Saved: {out_path}")
     return out_path

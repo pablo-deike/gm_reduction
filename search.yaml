@@ -12,6 +12,10 @@
 #   penalty_growth_factor      same condition (it schedules that penalty)
 #   penalty_violation_tolerance  same, and also dropped when every growth factor is 1.0
 #   lambda                     kept only if the base has a soft constraint
+#   target_gen, init_gen       never pruned; generators.yaml names (null = the
+#                              historical GaussianMixture.random draw). Searching
+#                              these compares *problems*, not hyperparameters, so
+#                              those trials are not paired the way the others are.
 #
 # An axis is either a list of values or a {low, high, log} range. Lists work under
 # both drivers; ranges are sampled, so they only work under

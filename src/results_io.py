@@ -3,12 +3,16 @@
 One Parquet file per experiment, one row per ``(dim, loss_fn)`` — the curves and
 params live in list/struct cells, mirroring the old ``results`` dict:
 
-    stem | title | k_target | k_reduced | dim | loss_fn
+    stem | title | k_target | k_reduced | target_gen | init_gen | dim | loss_fn
         | divergence:     list[f64]                            # whole curve in one cell
         | augmented_loss: list[f64]
         | constraints:    list[struct{name, kind, values: list[f64]}]  # per-constraint curve + kind
         | target:         struct{weights, means, covariances}          # GM being reduced
         | finals:         list[struct{weights, means, covariances}]    # one per init
+
+``target_gen``/``init_gen`` name the ``generators.yaml`` entries the target and the
+reduced initialisations were drawn from, or are null for the historical
+``GaussianMixture.random`` draw — so a saved run records how its data was made.
 
 Per-constraint data is a *list* of structs (not a struct keyed by name) so an
 experiment with no constraints serialises fine — an empty list is valid Parquet,
@@ -36,6 +40,8 @@ def save_results(
     k_target: int,
     k_reduced: int,
     constraint_kinds: dict[str, str],
+    target_gen: str | None = None,
+    init_gen: str | None = None,
 ) -> Path:
     """Write one row per ``(dim, loss_fn)`` to ``<stem>.parquet``. Returns the path."""
     rows = [
@@ -44,6 +50,8 @@ def save_results(
             "title": title,
             "k_target": k_target,
             "k_reduced": k_reduced,
+            "target_gen": target_gen,
+            "init_gen": init_gen,
             "dim": dim,
             "loss_fn": loss_fn,
             "divergence": h.divergence,
@@ -68,7 +76,9 @@ def load_results(path: Path) -> dict:
 
     Returns ``results`` (``(dim, loss_fn) -> TrainingHistory``) plus ``dims``,
     ``loss_fns`` (names, in original order), ``title``, ``k_target``, ``k_reduced``,
-    ``stem`` and ``constraint_kinds`` — everything the plot and moment readers need.
+    ``stem``, ``constraint_kinds`` and the ``target_gen``/``init_gen`` names —
+    everything the plot and moment readers need. The generator names come back as
+    ``None`` for files written before they were recorded.
     """
     df = pl.read_parquet(path)
     rows = list(df.iter_rows(named=True))  # structs -> dicts, lists -> lists
@@ -92,5 +102,7 @@ def load_results(path: Path) -> dict:
         "k_target": first["k_target"],
         "k_reduced": first.get("k_reduced", first.get("k_pred")),
         "stem": first["stem"],
+        "target_gen": first.get("target_gen"),
+        "init_gen": first.get("init_gen"),
         "constraint_kinds": {c["name"]: c["kind"] for c in first["constraints"]},
     }

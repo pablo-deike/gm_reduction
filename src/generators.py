@@ -45,6 +45,7 @@ Example
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,6 +55,11 @@ import yaml
 from scipy.spatial import ConvexHull
 
 from gmtorch._gaussian_mixture import GaussianMixture
+
+# Anything ``np.random.default_rng`` accepts. A sequence is the convenient form for
+# a composite key such as ``[seed, dim, init]``: it gives an independent stream per
+# combination without hand-rolled seed arithmetic.
+Seed = int | Sequence[int] | None
 
 REGION_TYPES = ("ball", "polytope")
 FILLS = ("boundary", "interior")
@@ -241,7 +247,7 @@ class GeneratorSpec:
                     f"got {(lo, hi)}"
                 )
 
-    def build(self, *, k: int, dim: int, seed: int | None = 0) -> GaussianMixture:
+    def build(self, *, k: int, dim: int, seed: Seed = 0) -> GaussianMixture:
         """Draw a ``k``-component, ``dim``-dimensional mixture from this spec.
 
         Means come from the region placement plus ``N(0, jitter^2)`` noise;
@@ -294,7 +300,7 @@ def make_gm(
     *,
     k: int,
     dim: int,
-    seed: int | None = 0,
+    seed: Seed = 0,
     path: Path = MANIFEST_PATH,
 ) -> GaussianMixture:
     """Build the mixture declared by generator ``name`` in the manifest."""

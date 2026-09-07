@@ -41,6 +41,8 @@ Schema of one manifest entry::
       penalty_violation_tolerance: 1.0e-4  # optional, default 1e-4
       dims: [1, 2, 3]               # optional, default [1, 2, 3]
       stagnation_window: 3          # optional, default 3; early-stop window (src.run --stagnation-window overrides)
+      target_gen: demo_circle       # optional, a generators.yaml name; default: GaussianMixture.random
+      init_gen: init_spread         # optional, likewise, for the reduced-GM initialisations
       constraints:
         sum_one:      {type: sum_to_one,       kind: hard}
         positive:     {type: weights_positive, kind: hard}
@@ -75,6 +77,7 @@ from gmtorch.optimizer import (
     weights_positive_soft,
 )
 
+from src.generators import GeneratorSpec, load_generators
 from src.training import (
     TrainingConfig,
     TrainingHistory,
@@ -104,6 +107,10 @@ SOLVERS: dict[str, Callable[..., TrainingHistory]] = {
     "lbfgs": run_training_without_roll,
     "lbfgs_softmax": run_training_softmax_without_roll,
 }
+
+# The data-generation catalog (generators.yaml), so a manifest entry can name a
+# target/initialisation shape instead of the default random draw.
+GENERATORS: dict[str, GeneratorSpec] = load_generators()
 
 # Hard constraint builders keyed by constraint `type`. They receive the current
 # `dim`, the reduced component count `k_reduced`, and the `equality` flag.
@@ -155,6 +162,10 @@ class ExperimentSpec:
     penalty_violation_tolerance: float = 1e-4
     stagnation_window: int = 3
     dims: list[int] = field(default_factory=lambda: list(DEFAULT_DIMS))
+    # Data generation: names in generators.yaml. ``None`` keeps the historical
+    # ``GaussianMixture.random`` draw, which is why existing entries need no edit.
+    target_gen: str | None = None
+    init_gen: str | None = None
 
     def __post_init__(self) -> None:
         if self.solver not in SOLVERS:
@@ -166,6 +177,12 @@ class ExperimentSpec:
                 raise ValueError(
                     f"{self.name!r}: unknown loss {loss_name!r} (have {sorted(LOSS_FNS)})"
                 )
+        for role in ("target_gen", "init_gen"):
+            name = getattr(self, role)
+            if name is not None and name not in GENERATORS:
+                raise ValueError(
+                    f"{self.name!r}: unknown {role} {name!r} (have {sorted(GENERATORS)})"
+                )
 
     @property
     def loss_callables(self) -> list[Callable]:
@@ -174,6 +191,23 @@ class ExperimentSpec:
     @property
     def run_fn(self) -> Callable[..., TrainingHistory]:
         return SOLVERS[self.solver]
+
+    @property
+    def target_generator(self) -> GeneratorSpec | None:
+        return GENERATORS[self.target_gen] if self.target_gen else None
+
+    @property
+    def init_generator(self) -> GeneratorSpec | None:
+        return GENERATORS[self.init_gen] if self.init_gen else None
+
+    @property
+    def data_subdir(self) -> str:
+        """Directory component naming the data generation (``""`` for the legacy draw).
+
+        A generated target gets its own level under the method subdir so shapes never
+        overwrite each other; the historical random draw keeps its original path.
+        """
+        return self.target_gen or ""
 
 
 def _build_constraint(entry: dict, dim: int, k_reduced: int):

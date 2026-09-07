@@ -63,9 +63,23 @@ demo_hexagon:
 
 # --- reduced-GM initialisations --------------------------------------------
 
+# A narrow box around the origin -- the shape `GaussianMixture.random` draws, kept
+# for comparison. It does NOT cover a spread-out target's support, which is what
+# makes the reduced GM collapse to a single hump (see KNOWN_ISSUES.md).
 init_random:
   region: {type: ball, p: .inf, radius: 1.0}
   fill: interior
   spacing: random
   jitter: 0.0
+  weight_range: [1.0, 1.0]
+
+# The sane default: the same radius as the demo targets, so every initial component
+# starts inside the target's support, and wide enough covariances that the divergence
+# still sees distant target mass (the cross terms decay like exp(-d^2 / 2(s_i^2 + s_j^2))).
+init_spread:
+  region: {type: ball, radius: 4.0}
+  fill: interior
+  spacing: random
+  jitter: 0.0
+  std_range: [0.8, 1.5]
   weight_range: [1.0, 1.0]

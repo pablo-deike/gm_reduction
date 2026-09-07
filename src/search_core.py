@@ -25,7 +25,11 @@ Two properties both drivers rely on:
   ``GaussianMixture.random(..., seed=0)``, which seeds torch globally; the ``n_inits``
   unseeded reduced-GM draws that follow are therefore a deterministic stream. Trials
   sharing ``(dims, loss_fns, n_inits)`` see *identical* initialisations, so differences
-  are attributable to the hyperparameters alone.
+  are attributable to the hyperparameters alone. Generated data (``target_gen`` /
+  ``init_gen``) keeps that property: ``run_grid`` seeds torch explicitly in that path
+  and seeds a generated initialisation per ``(seed, dim, init)``. Searching over the
+  generators themselves is therefore the one case where trials are *not* paired —
+  they are different problems on purpose.
 * **One bad trial never aborts a sweep.** Extreme learning rates drive covariances into
   near-singularity and ``torch.linalg.cholesky`` raises (see KNOWN_ISSUES.md); such a
   trial is recorded with ``failed=True`` and the caller carries on.
@@ -66,6 +70,8 @@ MANIFEST_PATH = ROOT / "search.yaml"
 # name. ``lambda`` is handled separately because it lives inside the constraints.
 SPEC_AXES = (
     "lr_primal",
+    "target_gen",
+    "init_gen",
     "lr_dual",
     "max_iter",
     "history_size",
@@ -395,6 +401,8 @@ def run_one_trial(
             k_reduced=search.k_reduced,
             fn_run=spec.run_fn,
             n_inits=search.n_inits,
+            target_gen=spec.target_generator,
+            init_gen=spec.init_generator,
         )
     except Exception as exc:  # noqa: BLE001 - one bad trial must not stop the sweep
         error = f"{type(exc).__name__}: {exc}"
