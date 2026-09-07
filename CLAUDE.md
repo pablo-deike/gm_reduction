@@ -13,6 +13,9 @@ It defines different training loops for reducing the number of components in an 
 Experiments are declared as data in `experiments.yaml` and run by name through a single CLI (`src/run.py`); each sweeps over dimensions and divergences with a different constraint mix.
 The main goal is to understand the effect of constraints and obtain the best possible reduction results.
 The measure of the correctness of results can be done in terms of divergence, information theoretic measure, and conservation of central moments.
+In the docstrings as well as in the documentation, it should be concise use clear notation and terminology, and avoid unnecessary verbosity.
+In case of mathematics do NOT insert symbols, just insert the latex code in the text, e.g. `\Sigma` instead of Σ and same with superindices and subindices, use `_` and `^`.
+
 
 Two families of reduction coexist: the **gradient-based** constrained training (`src/training.py`, driven by `experiments.yaml`) and the **classical** merge-based algorithms (`src/reduction/`).
 
@@ -102,7 +105,6 @@ uv run python -m src.optuna_search penalty_schedule_optuna --n-trials 40
 Two rules when editing this package:
 
 - **Internals pass raw `(weights, means, covariances)` triples.** The `GaussianMixture` constructor re-validates every mixture (per-component `eigvalsh`, sum-to-one), which a merge loop's intermediates need not satisfy. Build mixtures only at the public boundary.
-- **The algorithms minimise ISE; NISE is only the reported metric.** The two can move in opposite directions, so compare methods on `j_s`.
 
 **`src/reduction_plots.py`** — algorithm-agnostic plots for comparing finished reductions: `plot_densities(target, {label: gm})`, `plot_metric_bars({label: value})`, `plot_convergence({label: curve}, references={label: value})`. **Running and plotting are separate**: callers invoke the algorithms directly (`gmrc`/`cowa`/`runnalls_reduce` from `src.reduction`, `run_training`/`run_training_without_roll` from `src.training`) and pass the results in as plain dicts, so a new reduction method needs no change here and no runner wrapper.
 
