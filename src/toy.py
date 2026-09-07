@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -37,6 +38,7 @@ from gmtorch.divergences import cs_divergence, jr2_divergence, l2_divergence
 from gmtorch.optimizer import sum_to_one_hard, weights_positive_hard
 
 from src import plot_style  # noqa: F401  (registers the thesis font on import)
+from src.generators import load_generators
 from src.training import (
     TrainingConfig,
     TrainingHistory,
@@ -77,27 +79,13 @@ def make_demo_target(
     ``spread`` with small jitter, and the components are given narrow diagonal
     covariances, so the target has ``k_target`` visibly separated peaks and the
     reduction to ``k_reduced`` components is actually visible.
+
+    A thin wrapper over the ``demo_line`` / ``demo_circle`` generators of
+    ``generators.yaml``; see :mod:`src.generators` to declare other shapes.
     """
-    rng = np.random.default_rng(seed)
-    means = np.zeros((k_target, dim))
-    if dim == 1:
-        means[:, 0] = np.linspace(-spread, spread, k_target)
-    else:
-        angles = np.linspace(0, 2 * np.pi, k_target, endpoint=False)
-        means[:, 0] = spread * np.cos(angles)
-        means[:, 1] = spread * np.sin(angles)
-    means += rng.normal(0, 0.2, means.shape)
-    stds = rng.uniform(0.35, 0.7, size=(k_target, dim))
-    covariances = np.stack([np.diag(s**2) for s in stds])
-    weights = rng.uniform(0.4, 1.0, size=k_target)
-    weights /= weights.sum()
-    return GaussianMixture(
-        n_components=k_target,
-        dim=dim,
-        weights=torch.tensor(weights, dtype=torch.float32),
-        means=torch.tensor(means, dtype=torch.float32),
-        covariances=torch.tensor(covariances, dtype=torch.float32),
-    )
+    spec = load_generators()["demo_line" if dim == 1 else "demo_circle"]
+    spec = replace(spec, region=replace(spec.region, radius=spread))
+    return spec.build(k=k_target, dim=dim, seed=seed)
 
 
 def toy_reduction(

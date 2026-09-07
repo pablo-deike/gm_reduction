@@ -1,0 +1,71 @@
+# GM data-generation manifest.
+#
+# Each top-level key is a generator name; `make_gm(<name>, k=.., dim=.., seed=..)`
+# (src/generators.py) builds a GaussianMixture from it. A generator says nothing
+# about the role of the mixture -- pick one name for the target and another for
+# the reduced-GM initialisation.
+#
+# A mean is placed as x = r * u: `spacing` picks the direction u, `region` gives
+# the distance to the boundary along it, `fill` turns that into the radius r.
+#
+# Fields (all optional, defaults shown):
+#   region:
+#     type: ball          # ball | polytope
+#     radius: 4.0         # ball radius / polygon circumradius
+#     p: 2                # ball only: 2 = sphere, .inf = cube, 1 = cross-polytope
+#     vertices: [[..]]    # polytope only: explicit convex hull (any dimension)
+#     regular: {n_vertices: 6}   # polytope only: regular n-gon (2 axes)
+#   fill: boundary        # boundary | interior
+#   spacing: even         # even | random -- `even` is exact on 1-2 active axes,
+#                         #   above that it falls back to random directions
+#   axes: null            # active axes, default all; e.g. [0, 1] = a ring in R^3
+#   jitter: 0.2           # std of the gaussian noise added to the means
+#   std_range: [0.35, 0.7]    # per-axis component std (diagonal covariances)
+#   weight_range: [0.4, 1.0]  # weights, renormalised to sum to one afterwards
+#
+# See src/generators.py for the math: a new shape is one r*(u) branch, a new
+# limit is one GeneratorSpec field.
+
+# --- targets ---------------------------------------------------------------
+
+# Evenly spaced peaks across the diameter of an interval (the 1-D classic).
+demo_line:
+  region: {type: ball, radius: 4.0}
+  fill: interior
+  spacing: even
+  axes: [0]
+
+# Equal angles on a circle of radius 4, embedded in the first two axes.
+demo_circle:
+  region: {type: ball, radius: 4.0}
+  fill: boundary
+  spacing: even
+  axes: [0, 1]
+
+# The same in n dimensions: peaks on the surface of the n-ball.
+demo_sphere:
+  region: {type: ball, radius: 4.0}
+  fill: boundary
+  spacing: random
+
+# p = inf is the hypercube, p = 1 the cross-polytope -- same code, one number.
+demo_cube:
+  region: {type: ball, p: .inf, radius: 4.0}
+  fill: boundary
+  spacing: random
+
+# Regular hexagon: with k = 6 the even angles land exactly on the corners.
+demo_hexagon:
+  region: {type: polytope, regular: {n_vertices: 6}, radius: 4.0}
+  fill: boundary
+  spacing: even
+  axes: [0, 1]
+
+# --- reduced-GM initialisations --------------------------------------------
+
+init_random:
+  region: {type: ball, p: .inf, radius: 1.0}
+  fill: interior
+  spacing: random
+  jitter: 0.0
+  weight_range: [1.0, 1.0]
