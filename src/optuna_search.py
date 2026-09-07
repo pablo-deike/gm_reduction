@@ -1,10 +1,10 @@
-"""Optuna hyperparameter search over the axes declared in ``search.yaml``.
+r"""Optuna hyperparameter search over the axes declared in ``search.yaml``.
 
 The sibling of :py:mod:`src.grid_search`: same manifest, same axes, same per-trial
 body (both are built on :py:mod:`src.search_core`), but instead of enumerating a
 cartesian product it lets an Optuna sampler choose where to spend the budget. That
 buys two things the grid cannot do — continuous ``{low, high, log}`` ranges, which is
-the natural shape for learning rates and ρ, and a sampler that concentrates trials
+the natural shape for learning rates and \rho, and a sampler that concentrates trials
 near what has worked so far.
 
 The price is that a sampler needs an objective, which the grid path deliberately does
@@ -20,7 +20,7 @@ it again as a feasibility requirement would double-count it. A base experiment w
 hard constraints runs as plain unconstrained TPE.
 
 One study is created per ``(dim, loss_fn)`` cell, each with its own sampler state,
-because the divergences are on different scales and (as the constant-ρ runs showed)
+because the divergences are on different scales and (as the constant-\rho runs showed)
 want different learning rates; a single objective averaged over them would just track
 whichever divergence is numerically largest. The best parameters are therefore
 reported per cell.

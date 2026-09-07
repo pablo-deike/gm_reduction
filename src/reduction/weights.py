@@ -23,7 +23,7 @@ Beyond the paper: the Cauchy-Schwarz case
 -----------------------------------------
 
 Eq. (32)-(34) is ISE-only, and it is easy to assume the exact solve is a peculiarity
-of the squared error. It is not. Writing ``c = J_NN``, ``b = H_2ᵀ w`` and ``H_1`` as
+of the squared error. It is not. Writing ``c = J_NN``, ``b = H_2^T w`` and ``H_1`` as
 above, the Cauchy-Schwarz divergence of :func:`gmtorch.divergences.cs_divergence`,
 seen as a function of the reduced weights alone, is
 
@@ -115,6 +115,7 @@ def _clean_simplex(weights: np.ndarray, h_1: Tensor) -> Tensor:
     assert abs(weights.sum() - 1.0) < FEASIBILITY_TOL, (
         f"QP weights sum to {weights.sum():.12f}, not 1"
     )
+    # We clip back after the assert, to put negative weights inside the tolerance back to zero. The sum is then renormalised to exactly 1.
     cleaned = np.clip(weights, 0.0, None)
     cleaned = cleaned / cleaned.sum()
     return torch.as_tensor(cleaned, dtype=h_1.dtype, device=h_1.device)
@@ -127,9 +128,9 @@ def _as_numpy(h_1: Tensor, b: Tensor) -> tuple[np.ndarray, np.ndarray]:
 
 
 def solve_weights_qp(
-    h_1: Tensor, b: Tensor, *, n_starts: int = 25, seed: int = 0
+    h_1: Tensor, a: Tensor, *, n_starts: int = 25, seed: int = 0
 ) -> Tensor:
-    """Solve ``min ½ wᵀ H₁ w − bᵀ w`` over the probability simplex.
+    r"""Solve ``min \frac{1}{2} w^T H_1 w - b^T w`` over the probability simplex.
 
     This is the ISE / L2 case, Eq. (32)-(34).
 
@@ -137,8 +138,8 @@ def solve_weights_qp(
     ----------
     h_1 : Tensor
         The reduced mixture's self-Gram ``(L, L)``, i.e. ``ise.gram(means_r, covs_r)``.
-    b : Tensor
-        The linear term ``H_2ᵀ w`` of shape ``(L,)``.
+    a : Tensor
+        The linear term ``H_2^T w`` of shape ``(L,)``.
     n_starts : int
         Number of extra Dirichlet-random restarts on top of the uniform start.
     seed : int
@@ -149,7 +150,7 @@ def solve_weights_qp(
     Tensor
         Optimal weights, guaranteed non-negative and summing to one.
     """
-    matrix, linear = _as_numpy(h_1, b)
+    matrix, linear = _as_numpy(h_1, a)
     n_weights = matrix.shape[0]
 
     constraints = [
@@ -176,24 +177,24 @@ def solve_weights_qp(
 
 
 def solve_cs_weights_qp(
-    h_1: Tensor, b: Tensor, *, n_starts: int = 25, seed: int = 0
+    h_1: Tensor, a: Tensor, *, n_starts: int = 25, seed: int = 0
 ) -> Tensor:
     """Solve the Cauchy-Schwarz weight problem exactly, via the homogenised QP.
 
-    Minimises ``wᵀ H₁ w`` subject to ``bᵀ w = 1``, ``w >= 0`` and rescales onto the
+    Minimises ``w^T H_1 w`` subject to ``a^T w = 1``, ``w >= 0`` and rescales onto the
     simplex. As derived in the module docstring, that is equivalent to minimising
     ``D_CS`` over the simplex directly, because ``D_CS`` is degree-0 homogeneous.
 
     Note the bounds are ``(0, None)``: the feasible set here is the slice
-    ``bᵀ w = 1``, not the simplex, so weights legitimately exceed one before the final
+    ``b^T w = 1``, not the simplex, so weights legitimately exceed one before the final
     rescale.
 
     Parameters
     ----------
     h_1 : Tensor
         The reduced mixture's self-Gram ``(L, L)``, i.e. ``ise.gram(means_r, covs_r)``.
-    b : Tensor
-        The linear term ``H_2ᵀ w`` of shape ``(L,)``, strictly positive entrywise.
+    a : Tensor
+        The linear term ``H_2^T w`` of shape ``(L,)``, strictly positive entrywise.
     n_starts : int
         Number of extra Dirichlet-random restarts on top of the uniform start.
     seed : int
@@ -204,12 +205,12 @@ def solve_cs_weights_qp(
     Tensor
         Optimal weights, guaranteed non-negative and summing to one.
     """
-    matrix, linear = _as_numpy(h_1, b)
+    matrix, linear = _as_numpy(h_1, a)
     n_weights = matrix.shape[0]
 
     assert linear.min() > 0.0, (
-        f"CS homogenisation needs b > 0, got {linear.min():.2e}; the slice "
-        "b·w = 1 would be unbounded"
+        f"CS homogenisation needs a > 0, got {linear.min():.2e}; the slice "
+        "a^T w = 1 would be unbounded"
     )
 
     constraints = [
@@ -220,7 +221,7 @@ def solve_cs_weights_qp(
         }
     ]
 
-    # Scale every start onto the slice b·w = 1 so SLSQP starts feasible.
+    # Scale every start onto the slice a^T w = 1 so SLSQP starts feasible.
     rng = np.random.default_rng(seed)
     raw_starts = [np.full(n_weights, 1.0 / n_weights)] + [
         rng.dirichlet(np.ones(n_weights)) for _ in range(n_starts)
@@ -250,7 +251,7 @@ def optimal_weights(  # noqa: PLR0913
 ) -> Tensor:
     """ISE-optimal reduced weights for fixed reduced means and covariances.
 
-    Builds ``H_1`` and ``b = H_2ᵀ w`` from the two component sets and hands them to
+    Builds ``H_1`` and ``b = H_2^T w`` from the two component sets and hands them to
     :func:`solve_weights_qp`.
     """
     h_1 = gram(means_r, covariances_r)

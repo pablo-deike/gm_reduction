@@ -134,11 +134,11 @@ def test_cross_measure_weights_only(train_name: str, dim: int) -> None:
 
 # NOTE: The full setting (also optimising means + covariances) trains only on "l2"
 # NOTE: and "cs". Training on "jr2" is omitted because JR2 is unbounded below over
-# NOTE: free covariances: both collapsing (∫p²→∞) and spreading (∫p²→0) the
-# NOTE: reduced GM drive JR2 → −∞. So minimising it does NOT reduce the other
-# NOTE: measures (CS gets *worse*), and at dim=2 the covariances collapse to
-# NOTE: non-positive-definite, crashing the Cholesky inside the divergence. L2 and
-# NOTE: CS are well-posed over the moments and reduce all three.
+# NOTE: free covariances: both collapsing (\int p^2 \to \infty) and spreading
+# NOTE: (\int p^2 \to 0) the reduced GM drive JR2 \to -\infty. So minimising it does
+# NOTE: NOT reduce the other measures (CS gets *worse*), and at dim=2 the covariances
+# NOTE: collapse to non-positive-definite, crashing the Cholesky inside the
+# NOTE: divergence. L2 and CS are well-posed over the moments and reduce all three.
 @pytest.mark.parametrize("dim", DIMS)
 @pytest.mark.parametrize("train_name", ["l2", "cs"])
 def test_cross_measure_full(train_name: str, dim: int) -> None:

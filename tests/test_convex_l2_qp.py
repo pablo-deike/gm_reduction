@@ -1,20 +1,20 @@
-"""Convex-case gold-standard check for the training loop.
+r"""Convex-case gold-standard check for the training loop.
 
 For the L2 / ISE loss with **weights-only** optimisation (means and covariances
 frozen), GM reduction is a *convex quadratic program on the probability simplex*
 with a provable global optimum. The ISE between the reduced GM ``p`` and target ``q``
 is exactly
 
-    ISE(w) = wᵀ H_p w − 2 wᵀ H_pq w_q + w_qᵀ H_q w_q
+    ISE(w) = w^T H_p w - 2 w^T H_pq w_q + w_q^T H_q w_q
 
 where ``H_p`` is the self Gram matrix of the (fixed) reduced components and
 ``H_pq`` the cross Gram matrix to the (fixed) target. With the reduced GM's means
 and covariances frozen, ``H_p`` and ``b = H_pq w_q`` are constant, so minimising
 over ``w`` is the convex QP
 
-    min_w  wᵀ H_p w − 2 bᵀ w + const     s.t.  sum(w) = 1, w ≥ 0.
+    min_w  w^T H_p w - 2 b^T w + const     s.t.  sum(w) = 1, w \geq 0.
 
-``H_p`` is a Gram matrix of Gaussian inner products, hence PSD ⇒ the problem is
+``H_p`` is a Gram matrix of Gaussian inner products, hence PSD \Rightarrow the problem is
 convex and the global optimum is well defined. This test runs the *actual*
 ``run_training`` (Cooper primal–dual, hard simplex constraints) used by the
 experiments declared in ``experiments.yaml`` (run via ``src.run``) and asserts it

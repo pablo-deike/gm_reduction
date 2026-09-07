@@ -81,7 +81,7 @@ def test_matches_cooper_with_hard_and_soft_constraints() -> None:
 
 
 def test_matches_cooper_with_equality_constraint() -> None:
-    """The equality multiplier is the one Cooper does *not* project to λ ≥ 0."""
+    r"""The equality multiplier is the one Cooper does *not* project to \lambda \geq 0."""
     _run_both(
         {
             "hard_constraints": {"sum_one": sum_to_one_equality_hard()},

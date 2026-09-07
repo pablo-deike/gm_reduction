@@ -3,10 +3,10 @@ r"""The Cauchy-Schwarz weight problem is exactly solvable — checked against an
 With the reduced means and covariances frozen, ``cs_divergence`` as a function of the
 reduced weights alone is
 
-    D_CS(w) = -2 log(bᵀw) + log(wᵀ H₁ w) + log c,
+    D_CS(w) = -2 log(b^T w) + log(w^T H_1 w) + log c,
 
 which is degree-0 homogeneous, so minimising it over the simplex reduces to the convex
-QP ``min wᵀH₁w s.t. bᵀw = 1, w >= 0`` followed by a rescale. That derivation lives in
+QP ``min w^T H_1 w s.t. b^T w = 1, w >= 0`` followed by a rescale. That derivation lives in
 the docstring of :mod:`src.reduction.weights`; this module checks it numerically.
 
 The oracle is a direct multi-start SLSQP minimisation of ``D_CS`` itself over the
@@ -29,7 +29,7 @@ WEIGHT_TOL = 1e-6  # slack on the argmin itself
 
 
 def cs_terms(dim: int, seed: int) -> tuple[np.ndarray, np.ndarray, float, tuple]:
-    """Random target / reduced component sets and the (H₁, b, c) of D_CS."""
+    """Random target / reduced component sets and the (H_1, b, c) of D_CS."""
     target = GaussianMixture.random(n_components=K_TARGET, dim=dim, seed=seed)
     reduced = GaussianMixture.random(n_components=K_REDUCED, dim=dim, seed=seed + 100)
 

@@ -75,7 +75,7 @@ SPEC_AXES = (
 )
 
 # Axes that only the augmented Lagrangian's quadratic penalty consumes: the initial
-# ρ and the two knobs of its growth schedule.
+# \rho and the two knobs of its growth schedule.
 PENALTY_AXES = (
     "penalty_coefficient",
     "penalty_growth_factor",
@@ -156,7 +156,7 @@ def hard_names(base: ExperimentSpec) -> list[str]:
 
 
 def _never_grows(axis: list | dict) -> bool:
-    """True when a ``penalty_growth_factor`` axis can only ever leave ρ constant."""
+    r"""True when a ``penalty_growth_factor`` axis can only ever leave \rho constant."""
     if is_range(axis):
         return axis["high"] <= 1.0
     return all(g == 1.0 for g in axis)
@@ -190,9 +190,9 @@ def build_axes(
         else f"solver {base.solver!r} is not an LBFGS one",
         **dict.fromkeys(PENALTY_AXES, penalty_reason),
     }
-    # A ρ schedule that never grows has no tolerance to speak of: drop the tolerance
+    # A \rho schedule that never grows has no tolerance to speak of: drop the tolerance
     # axis when the growth factor on the grid (or the base's, if it is not searched)
-    # leaves ρ constant.
+    # leaves \rho constant.
     growth = search.grid.get("penalty_growth_factor", [base.penalty_growth_factor])
     if not reasons["penalty_violation_tolerance"] and _never_grows(growth):
         reasons["penalty_violation_tolerance"] = (

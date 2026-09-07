@@ -25,7 +25,7 @@ INEQUALITY = "INEQUALITY"
 
 @dataclass
 class TrainingHistory:
-    """Per-step metrics collected during a training run.
+    r"""Per-step metrics collected during a training run.
 
     Attributes
     ----------
@@ -43,10 +43,10 @@ class TrainingHistory:
         Hard constraints: sum of positive (violated) constraint values.
         Soft constraints: raw penalty value.
     penalty_coefficients
-        Per-step value of the augmented-Lagrangian penalty ρ for each hard
+        Per-step value of the augmented-Lagrangian penalty \rho for each hard
         constraint, recorded *before* that step's schedule update so the value
         is the one actually in force during the step. Empty unless the run used
-        ``use_augmented_lagrangian`` (the plain Lagrangian has no ρ); a flat
+        ``use_augmented_lagrangian`` (the plain Lagrangian has no \rho); a flat
         series means ``penalty_growth_factor`` left the schedule switched off.
     all_final_params
         Final reduced GM parameters from every random initialisation,
@@ -131,7 +131,7 @@ def _record_violations(
 
 
 def _penalty_history(cmp: GmOptimizer) -> dict[str, list[float]]:
-    """Empty per-constraint ρ series, for the hard constraints that carry a penalty.
+    r"""Empty per-constraint \rho series, for the hard constraints that carry a penalty.
 
     Only the augmented Lagrangian attaches a ``penalty_coefficient`` to its
     constraints, so this is empty for the plain Lagrangian and there is nothing
@@ -145,7 +145,7 @@ def _penalty_history(cmp: GmOptimizer) -> dict[str, list[float]]:
 
 
 def _record_penalties(cmp: GmOptimizer, penalties: dict[str, list[float]]) -> None:
-    """Append the current ρ of every tracked hard constraint."""
+    r"""Append the current \rho of every tracked hard constraint."""
     for name in penalties:
         penalties[name].append(
             cmp.hard_constraints[name].penalty_coefficient().item()  # type: ignore[misc]
@@ -155,18 +155,18 @@ def _record_penalties(cmp: GmOptimizer, penalties: dict[str, list[float]]) -> No
 def _make_penalty_updater(
     config: "TrainingConfig",
 ) -> MultiplicativePenaltyCoefficientUpdater | None:
-    """The ρ schedule for this config, or ``None`` when it is switched off.
+    r"""The \rho schedule for this config, or ``None`` when it is switched off.
 
-    Cooper's multiplicative updater (Nocedal & Wright, Algorithm 17.4) multiplies ρ
+    Cooper's multiplicative updater (Nocedal & Wright, Algorithm 17.4) multiplies \rho
     by ``penalty_growth_factor`` on every step where a constraint's violation still
     exceeds ``penalty_violation_tolerance``, and leaves it alone once the constraint
     is satisfied to tolerance. ``has_restart=False`` keeps the growth monotone —
-    with a restart, ρ would snap back to its initial value the moment an inequality
+    with a restart, \rho would snap back to its initial value the moment an inequality
     became feasible, which for weights hovering on the simplex boundary means it
     never accumulates.
 
     A ``penalty_growth_factor`` of 1.0 (the default) is the previous behaviour:
-    ρ stays at ``penalty_coefficient`` for the whole run.
+    \rho stays at ``penalty_coefficient`` for the whole run.
     """
     if not config.use_augmented_lagrangian or config.penalty_growth_factor == 1.0:
         return None
@@ -179,7 +179,7 @@ def _make_penalty_updater(
 
 @dataclass
 class TrainingConfig:
-    """
+    r"""
     Hyperparameters for ``run_training``.
         Parameters
     ----------
@@ -200,11 +200,11 @@ class TrainingConfig:
     history_size
         Number of past constraint violation values to store for the LFBGS solver. Ignored if not using the LFBGS solver.
     penalty_coefficient
-        Initial value of the augmented-Lagrangian quadratic penalty ρ. Ignored unless ``use_augmented_lagrangian``.
+        Initial value of the augmented-Lagrangian quadratic penalty \rho. Ignored unless ``use_augmented_lagrangian``.
     penalty_growth_factor
-        Multiplier applied to ρ on each step where a constraint is still violated by more than ``penalty_violation_tolerance`` (Nocedal & Wright, Algorithm 17.4). ``1.0`` (the default) holds ρ constant, which is the behaviour of a run with no schedule; a value like ``1.05`` grows ρ until the constraint binds. Ignored unless ``use_augmented_lagrangian``.
+        Multiplier applied to \rho on each step where a constraint is still violated by more than ``penalty_violation_tolerance`` (Nocedal & Wright, Algorithm 17.4). ``1.0`` (the default) holds \rho constant, which is the behaviour of a run with no schedule; a value like ``1.05`` grows \rho until the constraint binds. Ignored unless ``use_augmented_lagrangian``.
     penalty_violation_tolerance
-        Violation below which a constraint counts as satisfied and its ρ stops growing.
+        Violation below which a constraint counts as satisfied and its \rho stops growing.
     stagnation_window
         Half-width of the early-stop window: training stops once the last ``stagnation_window`` recorded divergences each match the ``stagnation_window`` before them to ``rel_tol`` (see ``_loss_stagnated``). The check only engages after ``2 * stagnation_window`` steps, so a larger window both smooths the plateau test and guarantees more real iterations before any early stop. Pass it through ``experiments.yaml`` / ``src.run --stagnation-window`` for CLI sweeps or set it directly on the config in a notebook.
     """
@@ -235,7 +235,7 @@ def run_training(
 
     Optimises the weights, means and covariances of ``reduced_gm`` in-place. The
     covariances are reparametrised by a lower-Cholesky factor ``L`` (so the loss is a
-    function of ``L @ Lᵀ``, keeping the matrices positive-definite); ``L`` is the
+    function of ``L @ L^T``, keeping the matrices positive-definite); ``L`` is the
     quantity Adam actually updates. Hard constraints are enforced via Cooper Lagrange
     multipliers; soft constraints are added as penalty terms to the primal loss.
 
@@ -320,7 +320,7 @@ def run_training(
                     config.soft_constraints,
                     constraint_history,
                 )
-                # Record ρ *before* growing it, so the series shows the value that
+                # Record \rho *before* growing it, so the series shows the value that
                 # was actually in force during this step.
                 _record_penalties(cmp, penalty_history)
             if penalty_updater is not None:
@@ -392,7 +392,7 @@ def run_training_unrolled(
     config: TrainingConfig,
     rel_tol: float = 1e-6,
 ) -> TrainingHistory:
-    """``run_training`` with the Cooper machinery written out by hand.
+    r"""``run_training`` with the Cooper machinery written out by hand.
 
     Step-for-step equivalent of :py:func:`run_training` for the plain **Lagrangian**
     formulation with simultaneous Adam updates (``SimultaneousOptimizer``), but
@@ -412,19 +412,20 @@ def run_training_unrolled(
       ``forward`` returns ``clone(weight)``; cloning only matters for autograd
       bookkeeping inside its module, so we use the leaves directly.
     * ``CMPState.compute_primal_lagrangian`` (``Lagrangian`` formulation) ->
-      ``L_primal(x, λ) = f(x) + λ.detach()ᵀ g(x)``. Detaching λ is what Cooper's
-      ``compute_primal_weighted_violation`` does, so this ``backward`` only writes
-      gradients on the primal variables.
+      ``L_primal(x, \lambda) = f(x) + \lambda.detach()^T g(x)``. Detaching \lambda is
+      what Cooper's ``compute_primal_weighted_violation`` does, so this ``backward``
+      only writes gradients on the primal variables.
     * ``CMPState.compute_dual_lagrangian`` ->
-      ``L_dual(x, λ) = λᵀ g(x).detach()``, whose gradient w.r.t. λ is exactly
-      ``g(x)``. Cooper drops the loss term here because it does not depend on λ.
+      ``L_dual(x, \lambda) = \lambda^T g(x).detach()``, whose gradient w.r.t. \lambda
+      is exactly ``g(x)``. Cooper drops the loss term here because it does not depend
+      on \lambda.
     * ``SimultaneousOptimizer.roll`` -> both Lagrangians are built from the *same*
-      ``CMPState`` (i.e. at the same ``x_t``, ``λ_t``), both backward passes run,
+      ``CMPState`` (i.e. at the same ``x_t``, ``\lambda_t``), both backward passes run,
       and only then do the primal and dual steps happen — that simultaneity is the
       whole content of the "simultaneous" scheme.
     * ``ConstrainedOptimizer.dual_step`` -> ``dual_optimizer.step()`` (Adam with
-      ``maximize=True``, i.e. gradient *ascent* on λ) followed by
-      ``ExplicitMultiplier.post_step_``, which projects λ ≥ 0 for inequality
+      ``maximize=True``, i.e. gradient *ascent* on \lambda) followed by
+      ``ExplicitMultiplier.post_step_``, which projects \lambda \geq 0 for inequality
       constraints and leaves equality multipliers unconstrained.
 
     Raises
@@ -456,12 +457,12 @@ def run_training_unrolled(
         ],
         lr=config.lr_primal,
     )
-    # The dual variables: one λ per hard constraint, initialised at zero.
+    # The dual variables: one \lambda per hard constraint, initialised at zero.
     multipliers = {
         name: torch.zeros(spec.num_constraints, requires_grad=True)
         for name, spec in config.hard_constraints.items()
     }
-    # `maximize=True` because the dual problem is a *maximisation* over λ.
+    # `maximize=True` because the dual problem is a *maximisation* over \lambda.
     dual_optimizer = (
         torch.optim.Adam(list(multipliers.values()), lr=config.lr_dual, maximize=True)
         if multipliers
@@ -499,7 +500,7 @@ def run_training_unrolled(
             for name, spec in config.hard_constraints.items()
         }
 
-        # --- Primal Lagrangian: f(x) + λ.detach()ᵀ g(x); grads on x only. ---
+        # --- Primal Lagrangian: f(x) + \lambda.detach()^T g(x); grads on x only. ---
         primal_lagrangian = loss.clone()
         for name, multiplier in multipliers.items():
             primal_lagrangian = (
@@ -507,7 +508,7 @@ def run_training_unrolled(
             )
         primal_lagrangian.backward()  # type: ignore[no-untyped-call]
 
-        # --- Dual Lagrangian: λᵀ g(x).detach(); grads on λ only. ---
+        # --- Dual Lagrangian: \lambda^T g(x).detach(); grads on \lambda only. ---
         if dual_optimizer is not None:
             dual_lagrangian = torch.stack(
                 [
@@ -517,7 +518,7 @@ def run_training_unrolled(
             ).sum()
             dual_lagrangian.backward()  # type: ignore[no-untyped-call]
 
-        # --- Simultaneous update: both steps use the gradients at (x_t, λ_t). ---
+        # --- Simultaneous update: both steps use the gradients at (x_t, \lambda_t). ---
         primal_optimizer.step()
         if dual_optimizer is not None:
             dual_optimizer.step()
@@ -575,7 +576,7 @@ def run_training_without_roll(
     config: TrainingConfig,
     rel_tol: float = 1e-6,
 ) -> TrainingHistory:
-    """Run LBFGS training to minimise ``loss_fn(reduced_gm, target_gm)``.
+    r"""Run LBFGS training to minimise ``loss_fn(reduced_gm, target_gm)``.
 
     Optimises the weights, means and covariances of ``reduced_gm`` in-place.
     Hard constraints are enforced via Cooper Lagrange multipliers; soft constraints
@@ -592,14 +593,16 @@ def run_training_without_roll(
     The scheme is the alternating primal-then-dual update of Cooper's
     ``AlternatingPrimalDualOptimizer``:
 
-    * **Primal phase** (λ fixed): LBFGS minimises the primal Lagrangian
-      ``L_primal(x, λ) = f(x) + λᵀ g̃(x)`` (plus the quadratic term for the augmented
-      formulation). Cooper detaches λ inside ``compute_primal_weighted_violation``,
-      so the closure's ``backward`` only populates gradients on the primal variables —
-      the multipliers are never touched during this phase.
+    * **Primal phase** (\lambda fixed): LBFGS minimises the primal Lagrangian
+      ``L_primal(x, \lambda) = f(x) + \lambda^T \tilde{g}(x)`` (plus the quadratic
+      term for the augmented formulation). Cooper detaches \lambda inside
+      ``compute_primal_weighted_violation``, so the closure's ``backward`` only
+      populates gradients on the primal variables — the multipliers are never touched
+      during this phase.
     * **Dual phase** (x fixed): recompute the violations at the new ``x`` and take one
-      ascent step on λ via the dual Lagrangian ``L_dual(x, λ) = λᵀ g(x).detach()``,
-      followed by ``multiplier.post_step_()`` which projects λ ≥ 0 for inequalities.
+      ascent step on \lambda via the dual Lagrangian
+      ``L_dual(x, \lambda) = \lambda^T g(x).detach()``, followed by
+      ``multiplier.post_step_()`` which projects \lambda \geq 0 for inequalities.
     """
     formulation_type = (
         AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
@@ -665,7 +668,7 @@ def run_training_without_roll(
         )
         primal_lagrangian_store = cmp_state.compute_primal_lagrangian()
         primal_lagrangian_store.backward()
-        # The covariance path (L @ Lᵀ → divergence) can leave a non-contiguous grad on
+        # The covariance path (L @ L^T \to divergence) can leave a non-contiguous grad on
         # the Cholesky factor; LBFGS flattens grads with .view(-1), which rejects those.
         for p in (reduced_gm.weights, reduced_gm.means, lower_cholesky_raw):
             if p.grad is not None and not p.grad.is_contiguous():
@@ -676,13 +679,13 @@ def run_training_without_roll(
     for step in range(config.n_steps):
         if step in snapshot_steps:
             snapshots[step] = extract_gm_params(reduced_gm)
-        # --- Primal phase: λ fixed, LBFGS (partially) minimises L_primal over x. ---
-        # The primal objective shifts whenever λ is updated, so the (s, y) curvature
+        # --- Primal phase: \lambda fixed, LBFGS (partially) minimises L_primal over x. ---
+        # The primal objective shifts whenever \lambda is updated, so the (s, y) curvature
         # pairs from the previous outer step approximate a stale Hessian — reset them.
         primal_optimizer.state.clear()
         primal_optimizer.step(closure)
 
-        # --- Dual phase: one ascent step on λ using the violations at the new x. ---
+        # --- Dual phase: one ascent step on \lambda using the violations at the new x. ---
         reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
             -1, -2
         )
@@ -693,7 +696,7 @@ def run_training_without_roll(
             dual_optimizer.zero_grad(set_to_none=True)
             cmp_state.compute_dual_lagrangian().backward()
             dual_optimizer.step()
-            # Project the multipliers (λ ≥ 0 for inequalities); the dual Lagrangian's
+            # Project the multipliers (\lambda \geq 0 for inequalities); the dual Lagrangian's
             # gradient is g(x).detach(), so x is unaffected by this phase.
             for multiplier in cmp.multipliers():
                 multiplier.post_step_()
@@ -709,10 +712,10 @@ def run_training_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
-            # Record ρ *before* growing it, so the series shows the value that was
+            # Record \rho *before* growing it, so the series shows the value that was
             # actually in force during this step.
             _record_penalties(cmp, penalty_history)
-        # ρ is grown last, after the primal and dual steps, so the next outer step
+        # \rho is grown last, after the primal and dual steps, so the next outer step
         # minimises a more strongly penalised Lagrangian.
         if penalty_updater is not None:
             penalty_updater.step(cmp_state.observed_constraints)
@@ -757,7 +760,7 @@ def run_training_softmax_without_roll(
     config: TrainingConfig,
     rel_tol: float = 1e-6,
 ) -> TrainingHistory:
-    """Run LBFGS training to minimise ``loss_fn(reduced_gm, target_gm)``.
+    r"""Run LBFGS training to minimise ``loss_fn(reduced_gm, target_gm)``.
 
     Optimises the weights, means and covariances of ``reduced_gm`` in-place.
     Hard constraints are enforced via Cooper Lagrange multipliers; soft constraints
@@ -774,14 +777,16 @@ def run_training_softmax_without_roll(
     The scheme is the alternating primal-then-dual update of Cooper's
     ``AlternatingPrimalDualOptimizer``:
 
-    * **Primal phase** (λ fixed): LBFGS minimises the primal Lagrangian
-      ``L_primal(x, λ) = f(x) + λᵀ g̃(x)`` (plus the quadratic term for the augmented
-      formulation). Cooper detaches λ inside ``compute_primal_weighted_violation``,
-      so the closure's ``backward`` only populates gradients on the primal variables —
-      the multipliers are never touched during this phase.
+    * **Primal phase** (\lambda fixed): LBFGS minimises the primal Lagrangian
+      ``L_primal(x, \lambda) = f(x) + \lambda^T \tilde{g}(x)`` (plus the quadratic
+      term for the augmented formulation). Cooper detaches \lambda inside
+      ``compute_primal_weighted_violation``, so the closure's ``backward`` only
+      populates gradients on the primal variables — the multipliers are never touched
+      during this phase.
     * **Dual phase** (x fixed): recompute the violations at the new ``x`` and take one
-      ascent step on λ via the dual Lagrangian ``L_dual(x, λ) = λᵀ g(x).detach()``,
-      followed by ``multiplier.post_step_()`` which projects λ ≥ 0 for inequalities.
+      ascent step on \lambda via the dual Lagrangian
+      ``L_dual(x, \lambda) = \lambda^T g(x).detach()``, followed by
+      ``multiplier.post_step_()`` which projects \lambda \geq 0 for inequalities.
     """
     formulation_type = (
         AugmentedLagrangian if config.use_augmented_lagrangian else Lagrangian
@@ -856,7 +861,7 @@ def run_training_softmax_without_roll(
         )
         primal_lagrangian_store = cmp_state.compute_primal_lagrangian()
         primal_lagrangian_store.backward()
-        # The covariance/weight paths (L @ Lᵀ / softmax → divergence) can leave a
+        # The covariance/weight paths (L @ L^T / softmax \to divergence) can leave a
         # non-contiguous grad; LBFGS flattens grads with .view(-1), which rejects those.
         for p in (weights_raw, reduced_gm.means, lower_cholesky_raw):
             if p.grad is not None and not p.grad.is_contiguous():
@@ -867,13 +872,13 @@ def run_training_softmax_without_roll(
     for step in range(config.n_steps):
         if step in snapshot_steps:
             snapshots[step] = extract_gm_params(reduced_gm)
-        # --- Primal phase: λ fixed, LBFGS (partially) minimises L_primal over x. ---
-        # The primal objective shifts whenever λ is updated, so the (s, y) curvature
+        # --- Primal phase: \lambda fixed, LBFGS (partially) minimises L_primal over x. ---
+        # The primal objective shifts whenever \lambda is updated, so the (s, y) curvature
         # pairs from the previous outer step approximate a stale Hessian — reset them.
         primal_optimizer.state.clear()
         primal_optimizer.step(closure)
 
-        # --- Dual phase: one ascent step on λ using the violations at the new x. ---
+        # --- Dual phase: one ascent step on \lambda using the violations at the new x. ---
         reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
             -1, -2
         )
@@ -885,7 +890,7 @@ def run_training_softmax_without_roll(
             dual_optimizer.zero_grad(set_to_none=True)
             cmp_state.compute_dual_lagrangian().backward()
             dual_optimizer.step()
-            # Project the multipliers (λ ≥ 0 for inequalities); the dual Lagrangian's
+            # Project the multipliers (\lambda \geq 0 for inequalities); the dual Lagrangian's
             # gradient is g(x).detach(), so x is unaffected by this phase.
             for multiplier in cmp.multipliers():
                 multiplier.post_step_()
@@ -901,10 +906,10 @@ def run_training_softmax_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
-            # Record ρ *before* growing it, so the series shows the value that was
+            # Record \rho *before* growing it, so the series shows the value that was
             # actually in force during this step.
             _record_penalties(cmp, penalty_history)
-        # ρ is grown last, after the primal and dual steps, so the next outer step
+        # \rho is grown last, after the primal and dual steps, so the next outer step
         # minimises a more strongly penalised Lagrangian.
         if penalty_updater is not None:
             penalty_updater.step(cmp_state.observed_constraints)
