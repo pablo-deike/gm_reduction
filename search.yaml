@@ -172,11 +172,28 @@ penalty_schedule_optuna:
 # 20 trials. The \rho *schedule* is left at the base's default so it is one thing less
 # to explain in the first pass; add `penalty_growth_factor` and
 # `penalty_violation_tolerance` to the anchor once the picture is clear.
+#
+# The `_lbfgs` pair repeats the exercise with the LBFGS bases and a fourth/fifth axis
+# — `max_iter` and `history_size`, both pinned to the cheap end (see `_k50_axes_lbfgs`)
+# so a trial is fast even at k=50 and the search decides how much quasi-Newton work is
+# actually worth paying for.
 
 _k50_axes: &k50_axes
   lr_primal:           {low: 1.0e-4, high: 1.0e-1, log: true}
   lr_dual:             {low: 1.0e-4, high: 1.0, log: true}
   penalty_coefficient: {low: 0.01, high: 100.0, log: true}
+
+# Same three axes plus the two LBFGS-only knobs, held to the cheap end: a handful of
+# inner iterations and a short curvature history, so each outer step costs a few
+# closure evaluations instead of ~10 and the two-loop recursion stays small. Both
+# bounds are integers, so Optuna samples them with `suggest_int`. Only the `_lbfgs`
+# k50 searches use this; the Adam ones would just have both axes pruned.
+_k50_axes_lbfgs: &k50_axes_lbfgs
+  lr_primal:           {low: 1.0e-4, high: 1.0e-1, log: true}
+  lr_dual:             {low: 1.0e-4, high: 1.0, log: true}
+  penalty_coefficient: {low: 0.01, high: 100.0, log: true}
+  max_iter:            {low: 2, high: 6}
+  history_size:        {low: 3, high: 8}
 
 convex_weights_k50_optuna:
   base: convex_weights_adam
@@ -211,3 +228,34 @@ nonconvex_hard_moments_k50_optuna:
   # constraints_func informative rather than "every trial equally infeasible".
   feasibility_tolerance: 1.0e-2
   grid: *k50_axes
+
+convex_weights_k50_optuna_lbfgs:
+  base: convex_weights_lbfgs
+  sampler: tpe
+  n_trials: 20
+  n_steps: 40
+  n_inits: 10
+  dims: [1]
+  loss_fns: [l2, cs]
+  k_target: 50
+  k_reduced: 10
+  stagnation_window: 0
+  feasibility_tolerance: 1.0e-3
+  grid: *k50_axes_lbfgs
+
+nonconvex_hard_moments_k50_optuna_lbfgs:
+  base: hard_moments_lbfgs
+  sampler: tpe
+  n_trials: 20
+  n_steps: 40
+  n_inits: 10
+  dims: [1]
+  loss_fns: [l2, cs]
+  k_target: 50
+  k_reduced: 10
+  stagnation_window: 0
+  # Moment matching is hard-constrained here too, and 1e-4 on it is unreachable for
+  # this base; 1e-2 is a tolerance real runs cross, which is what makes
+  # constraints_func informative rather than "every trial equally infeasible".
+  feasibility_tolerance: 1.0e-2
+  grid: *k50_axes_lbfgs

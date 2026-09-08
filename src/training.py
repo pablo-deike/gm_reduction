@@ -327,6 +327,18 @@ def run_training(
             reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
                 -1, -2
             )
+            # Record the divergence and violations of the state *entering* this step,
+            # so index 0 is the untouched initialisation and every entry lines up with
+            # the augmented loss below (``roll`` also reports its cmp_state pre-step).
+            with torch.no_grad():
+                divergence_history.append(loss_fn(reduced_gm, target_gm).item())
+                _record_violations(
+                    reduced_gm,
+                    target_gm,
+                    config.hard_constraints,
+                    config.soft_constraints,
+                    constraint_history,
+                )
             roll_out = constrained_optimizer.roll(
                 compute_cmp_state_kwargs={
                     "inputs": reduced_gm,
@@ -337,14 +349,6 @@ def run_training(
             loss = roll_out.cmp_state.loss
             augmented_loss_history.append(loss.item())  # type: ignore[no-untyped-call]
             with torch.no_grad():
-                divergence_history.append(loss_fn(reduced_gm, target_gm).item())
-                _record_violations(
-                    reduced_gm,
-                    target_gm,
-                    config.hard_constraints,
-                    config.soft_constraints,
-                    constraint_history,
-                )
                 # Record \rho *before* growing it, so the series shows the value that
                 # was actually in force during this step.
                 _record_penalties(cmp, penalty_history)
@@ -368,9 +372,7 @@ def run_training(
                 inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
             )
             loss = state.loss
-            loss.backward()  # type: ignore[no-untyped-call]
-            primal_optimizer.step()
-            augmented_loss_history.append(loss.item())  # type: ignore[no-untyped-call]
+            # Record the state *entering* this step (see the hard-constraint branch).
             with torch.no_grad():
                 divergence_history.append(loss_fn(reduced_gm, target_gm).item())
                 _record_violations(
@@ -380,6 +382,9 @@ def run_training(
                     config.soft_constraints,
                     constraint_history,
                 )
+            loss.backward()  # type: ignore[no-untyped-call]
+            primal_optimizer.step()
+            augmented_loss_history.append(loss.item())  # type: ignore[no-untyped-call]
             if _loss_stagnated(
                 divergence_history, window=config.stagnation_window, rel_tol=rel_tol
             ):

@@ -151,6 +151,20 @@ deep_augmented_hard_weight_soft_moments:
 
 # --- LBFGS solver (augmented Lagrangian) ----------------------------------
 
+hard_moments_lbfgs:
+  title: 'Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_hard_moments
+  n_steps: 50
+  loss_fns: [l2, jr2, cs]
+  solver: lbfgs
+  augmented: true
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
 lbfgs_hard_weight_l2:
   title: 'Augmented Lagrangian with $L_2$ divergence. Weights hard constraints'
   subdir: lbfgs
