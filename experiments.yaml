@@ -272,6 +272,42 @@ lbfgs_softmax_weight_hard_moments_l2:
     first_moment:  {type: first_moment,     kind: hard}
     second_moment: {type: second_moment,    kind: hard}
 
+# --- convex (weights-only) problem -----------------------------------------
+# `trainable: [weights]` freezes the reduced means and covariances at their random
+# initialisation, leaving the weights as the only free parameters. In that regime the
+# problem is convex and its global optimum is computable exactly
+# (src/reduction/weights.py: a QP on the simplex for l2, the homogenised QP for cs;
+# JR2 has no such reduction, hence l2/cs only). Training still minimises the
+# divergence, exactly as the full problem does -- the exact solution is a *reference*
+# these runs can be compared against afterwards, produced separately by
+# `python -m src.run_convex_weights`, not something the optimiser is aimed at.
+
+convex_weights_adam:
+  title: 'Convex Weights-Only Reduction (Adam) — Hard Sum-to-One and Weight Positivity'
+  subdir: lagrangian
+  stem: reduction_convex_weights_adam
+  n_steps: 200
+  loss_fns: [l2, cs]
+  solver: adam
+  augmented: true
+  trainable: [weights]
+  constraints:
+    sum_one:  {type: sum_to_one,       kind: hard, equality: true}
+    positive: {type: weights_positive, kind: hard}
+
+convex_weights_lbfgs:
+  title: 'Convex Weights-Only Reduction (LBFGS) — Hard Sum-to-One and Weight Positivity'
+  subdir: lbfgs
+  stem: reduction_convex_weights_lbfgs
+  n_steps: 60
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  trainable: [weights]
+  constraints:
+    sum_one:  {type: sum_to_one,       kind: hard, equality: true}
+    positive: {type: weights_positive, kind: hard}
+
 # --- generated data (see generators.yaml) ----------------------------------
 # These name a `target_gen` / `init_gen` instead of the default random draw, and
 # land in data/k{a}_to_k{b}/<method>/<target_gen>/<stem>.parquet. The entries above

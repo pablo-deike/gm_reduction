@@ -14,6 +14,7 @@ from src.training import (
     TrainingHistory,
     extract_gm_params,
     run_training,
+    set_trainable,
 )
 
 # ---------------------------------------------------------------------------
@@ -136,6 +137,7 @@ def run_grid(
     seed: int = 0,
     target_gen: GeneratorSpec | None = None,
     init_gen: GeneratorSpec | None = None,
+    trainable: list[str] | None = None,
 ) -> dict[tuple[int, str], TrainingHistory]:
     """Run training over every (dim, loss_fn) pair and average across random initialisations.
 
@@ -148,6 +150,10 @@ def run_grid(
         Optional ``GeneratorSpec`` (see ``src.generators``) for the target GM and for
         the reduced-GM initialisations. ``None`` keeps the historical
         ``GaussianMixture.random`` draw, so existing experiments are unaffected.
+    trainable
+        Which of ``weights`` / ``means`` / ``covariances`` the run may optimise;
+        ``None`` means all three. ``["weights"]`` freezes the components and leaves
+        the convex weights-only problem (see ``set_trainable``).
 
     Determinism differs slightly between the two paths. ``GaussianMixture.random``
     consumes torch's global RNG, so the unseeded initialisations form one stream and
@@ -173,9 +179,12 @@ def run_grid(
             print(f"  dim={dim}, loss={loss_fn.__name__}")
             runs = [
                 fn_run(
-                    GaussianMixture.random(n_components=k_reduced, dim=dim)
-                    if init_gen is None
-                    else init_gen.build(k=k_reduced, dim=dim, seed=[seed, dim, i]),
+                    set_trainable(
+                        GaussianMixture.random(n_components=k_reduced, dim=dim)
+                        if init_gen is None
+                        else init_gen.build(k=k_reduced, dim=dim, seed=[seed, dim, i]),
+                        trainable,
+                    ),
                     target_gm,
                     loss_fn,
                     make_config(dim),

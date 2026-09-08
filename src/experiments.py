@@ -43,6 +43,7 @@ Schema of one manifest entry::
       stagnation_window: 3          # optional, default 3; early-stop window (src.run --stagnation-window overrides)
       target_gen: demo_circle       # optional, a generators.yaml name; default: GaussianMixture.random
       init_gen: init_spread         # optional, likewise, for the reduced-GM initialisations
+      trainable: [weights]          # optional, default: all of weights/means/covariances
       constraints:
         sum_one:      {type: sum_to_one,       kind: hard}
         positive:     {type: weights_positive, kind: hard}
@@ -79,6 +80,7 @@ from gmtorch.optimizer import (
 
 from src.generators import GeneratorSpec, load_generators
 from src.training import (
+    TRAINABLE_PARAMS,
     TrainingConfig,
     TrainingHistory,
     run_training,
@@ -166,6 +168,10 @@ class ExperimentSpec:
     # ``GaussianMixture.random`` draw, which is why existing entries need no edit.
     target_gen: str | None = None
     init_gen: str | None = None
+    # Which reduced-GM parameters are optimised. ``None`` means all three, the
+    # historical behaviour; ``[weights]`` freezes the means and covariances, which
+    # is the convex weights-only problem.
+    trainable: list[str] | None = None
 
     def __post_init__(self) -> None:
         if self.solver not in SOLVERS:
@@ -183,6 +189,15 @@ class ExperimentSpec:
                 raise ValueError(
                     f"{self.name!r}: unknown {role} {name!r} (have {sorted(GENERATORS)})"
                 )
+        if self.trainable is not None:
+            unknown = set(self.trainable) - set(TRAINABLE_PARAMS)
+            if unknown:
+                raise ValueError(
+                    f"{self.name!r}: unknown trainable parameter(s) {sorted(unknown)} "
+                    f"(have {sorted(TRAINABLE_PARAMS)})"
+                )
+            if not self.trainable:
+                raise ValueError(f"{self.name!r}: `trainable` must not be empty")
 
     @property
     def loss_callables(self) -> list[Callable]:

@@ -43,7 +43,7 @@ import polars as pl
 import torch
 
 from src.experiments import DEFAULT_DIMS
-from src.reduction._params import mixture_params, to_mixture
+from src.reduction.params import mixture_params, to_mixture
 from src.reduction.ise import gram
 from src.reduction.weights import optimal_weights, optimal_weights_cs
 from src.run import DEFAULT_K_REDUCED, DEFAULT_K_TARGET

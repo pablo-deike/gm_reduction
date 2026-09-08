@@ -12,6 +12,17 @@ translation of one parameter set into a runnable experiment (``resolve_params``,
 ``rows_for_trial``). A driver only decides *which* parameter sets to try and what,
 if anything, to do with the result.
 
+Two problems are searched through the same machinery, differing only by the base
+experiment's ``trainable``: the **non-convex** problem optimises weights, means and
+covariances, while the **convex** one freezes the components (``trainable:
+[weights]``) and leaves a QP on the simplex. Both minimise the *divergence* — that is
+the quantity the training loops exist to minimise, and it stays the objective
+regardless of what is being optimised. The convex problem's exact optimum
+(``src.reduction.weights``, via ``src.run_convex_weights``) is a reference to compare
+a finished run against afterwards, not a target to tune toward: it is itself the
+output of an SLSQP solve, so training against it would be fitting one numerical
+solution to another rather than minimising the divergence.
+
 The heavy lifting is still the existing pipeline: a trial is just an
 :py:class:`~src.experiments.ExperimentSpec` derived from the base experiment with
 ``dataclasses.replace``, handed to ``make_config_factory`` and ``run_grid`` exactly
@@ -88,6 +99,19 @@ PENALTY_AXES = (
     "penalty_violation_tolerance",
 )
 
+# TODO(not started): let the convex and non-convex searches share information, not
+# just a search space. The two problems differ only in `trainable`, and the knobs that
+# govern constraint handling (lr_dual, the \rho schedule) mean the same thing in both,
+# so a finished convex study is a prior for the non-convex one. The mechanism would be
+# a `warm_start_from: <search name>` field whose driver reads that search's Parquet,
+# takes its best *feasible* trials for the same (dim, loss_fn) cell, and
+# `study.enqueue_trial`s them so TPE evaluates them first and models that region.
+# Enqueue the parameters only -- never `add_trials` the prior study's objective values:
+# a frozen-component divergence and a free-component one are different problems on
+# different scales, and importing the numbers would poison the sampler's model. The
+# shared *space* is already handled, without any code, by the YAML anchor block in
+# search.yaml.
+
 
 def is_range(value: object) -> bool:
     """True for a ``{low, high, ...}`` range spec, as opposed to a list of values.
@@ -143,9 +167,18 @@ class SearchSpec:
 
 
 def load_searches(path: Path = MANIFEST_PATH) -> dict[str, SearchSpec]:
-    """Parse the search manifest into ``{name: SearchSpec}``."""
+    """Parse the search manifest into ``{name: SearchSpec}``.
+
+    Top-level keys starting with ``_`` are not searches: they are YAML anchor blocks,
+    which is how several searches declare *one* shared axis space (``<<: *name``)
+    rather than repeating it and drifting apart.
+    """
     raw = yaml.safe_load(path.read_text()) or {}
-    return {name: SearchSpec(name=name, **entry) for name, entry in raw.items()}
+    return {
+        name: SearchSpec(name=name, **entry)
+        for name, entry in raw.items()
+        if not name.startswith("_")
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +338,7 @@ def trial_spec(
     )
 
 
-def rows_for_trial(
+def rows_for_trial(  # noqa: PLR0913
     search: SearchSpec,
     spec: ExperimentSpec,
     trial_id: int,
@@ -314,7 +347,14 @@ def rows_for_trial(
     results: dict | None,
     error: str | None,
 ) -> list[dict]:
-    """One row per ``(dim, loss_fn)``; empty curves when the trial failed."""
+    """One row per ``(dim, loss_fn)``; empty curves when the trial failed.
+
+    ``target``/``finals`` carry the actual GM parameters — same shape as
+    ``results_io.save_results`` writes for a regular run (``target``: one struct;
+    ``finals``: one struct per init) — so a trial's reduced mixtures are recoverable
+    with ``src.reduction.params.to_mixture`` exactly as for a `src.run` output, not
+    just its divergence curve.
+    """
     common = {
         "search": search.name,
         "base": search.base,
@@ -322,6 +362,7 @@ def rows_for_trial(
         "title": search.title or spec.title,
         "k_target": search.k_target,
         "k_reduced": search.k_reduced,
+        "trainable": spec.trainable,
         "n_steps": spec.n_steps,
         "n_inits": search.n_inits,
         "trial_id": trial_id,
@@ -342,6 +383,8 @@ def rows_for_trial(
                 "penalties": [],
                 "steps_run": None,
                 "final_divergence": None,
+                "target": None,
+                "finals": [],
             }
             for dim in spec.dims
             for loss_fn in spec.loss_callables
@@ -367,6 +410,8 @@ def rows_for_trial(
             ],
             "steps_run": history.steps_run,
             "final_divergence": history.divergence[-1] if history.divergence else None,
+            "target": history.target_params,
+            "finals": history.all_final_params,
         }
         for (dim, loss_fn), history in results.items()
     ]
@@ -403,6 +448,7 @@ def run_one_trial(
             n_inits=search.n_inits,
             target_gen=spec.target_generator,
             init_gen=spec.init_generator,
+            trainable=spec.trainable,
         )
     except Exception as exc:  # noqa: BLE001 - one bad trial must not stop the sweep
         error = f"{type(exc).__name__}: {exc}"

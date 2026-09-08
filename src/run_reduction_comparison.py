@@ -38,7 +38,7 @@ import polars as pl
 
 from src.inspect_moments import moments
 from src.reduction import cowa, gmrc, nise, runnalls_reduce
-from src.reduction._params import mixture_params, to_mixture
+from src.reduction.params import mixture_params, to_mixture
 from src.reduction.ise import j_s
 from src.toy import make_demo_target
 from src.training import (

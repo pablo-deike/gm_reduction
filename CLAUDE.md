@@ -75,7 +75,7 @@ Filenames cover the rest; these are the ones that don't explain themselves.
 | `src/experiments.py` / `src/generators.py` | manifest → objects; the vocabularies |
 | `src/search_core.py` | all shared search logic; neither driver imports the other |
 | `src/run_convex_weights.py` | exact optimum of the weights-only problem — **reference values, not training** |
-| `src/reduction/_params.py` | raw-tensor ↔ `GaussianMixture` boundary |
+| `src/reduction/params.py` | raw-tensor ↔ `GaussianMixture` boundary |
 
 A `search.yaml` key starting with `_` is a YAML anchor block, not a search.
 

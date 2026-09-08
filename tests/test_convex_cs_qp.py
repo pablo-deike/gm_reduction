@@ -19,7 +19,7 @@ import pytest
 from scipy.optimize import minimize
 
 from gmtorch import GaussianMixture
-from src.reduction._params import mixture_params
+from src.reduction.params import mixture_params
 from src.reduction.ise import gram
 from src.reduction.weights import FEASIBILITY_TOL, optimal_weights_cs
 
@@ -122,7 +122,7 @@ def test_cs_objective_is_scale_invariant(dim: int) -> None:
 def test_cs_qp_agrees_with_gmtorch_cs_divergence() -> None:
     """``d_cs`` really is ``cs_divergence`` — otherwise the oracle checks the wrong thing."""
     from gmtorch.divergences import cs_divergence
-    from src.reduction._params import to_mixture
+    from src.reduction.params import to_mixture
 
     h_1, b, c, params = cs_terms(dim=2, seed=0)
     weights, means, covariances, means_r, covariances_r = params

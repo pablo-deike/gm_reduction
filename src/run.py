@@ -73,6 +73,7 @@ def run_experiment(
         n_inits=n_inits,
         target_gen=spec.target_generator,
         init_gen=spec.init_generator,
+        trainable=spec.trainable,
     )
 
     # Component counts go into the path (k5_to_k2/<method>/) so runs with
@@ -98,6 +99,7 @@ def run_experiment(
         constraint_kinds=constraint_kinds_from_config(make_config(run_dims[0])),
         target_gen=spec.target_gen,
         init_gen=spec.init_gen,
+        trainable=spec.trainable,
     )
     print(f"Saved: {out_path}")
     return out_path

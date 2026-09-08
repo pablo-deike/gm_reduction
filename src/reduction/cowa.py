@@ -24,7 +24,7 @@ import math
 
 from gmtorch import GaussianMixture
 
-from src.reduction._params import mixture_params, to_mixture
+from src.reduction.params import mixture_params, to_mixture
 from src.reduction.greedy import west_step
 from src.reduction.ise import j_nn_term, j_s
 from src.reduction.weights import optimal_weights

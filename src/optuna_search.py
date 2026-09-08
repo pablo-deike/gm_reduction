@@ -14,6 +14,12 @@ not have. Here it is:
 * hand the final **hard**-constraint violations to Optuna as constraints, so it
   prefers feasible trials and only compares divergence among them.
 
+The divergence is the objective whether or not the base freezes its components: it is
+what the training loops exist to minimise. The convex (weights-only) base has a
+computable global optimum, but that optimum is *not* the objective — it is a reference
+to compare a finished run against, produced separately by
+``src.run_convex_weights``.
+
 Only *hard* constraints are treated as constraints. A soft constraint is a penalty
 term inside the objective — it is already reflected in ``augmented_loss`` — so scoring
 it again as a feasibility requirement would double-count it. A base experiment with no
@@ -279,6 +285,10 @@ def describe(search: SearchSpec, base: ExperimentSpec, n_trials: int) -> None:
     print(
         f"  budget: n_steps={n_steps} n_inits={search.n_inits} "
         f"dims={dims} loss_fns={loss_fns}"
+    )
+    print(
+        f"  problem: k={search.k_target}->{search.k_reduced} "
+        f"trainable={base.trainable or 'all'}"
     )
     for axis, values in axes.items():
         kind = "range" if is_range(values) else "list "

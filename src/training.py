@@ -2,7 +2,7 @@
 
 # pyright: reportPrivateImportUsage=false
 from dataclasses import dataclass, field
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import math
 
 import cooper
@@ -17,6 +17,10 @@ from gmtorch._gaussian_mixture import GaussianMixture
 from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpec
 
 SIGMA = 1e-4
+
+#: The reduced-GM tensors a run may optimise. Every loop below takes its parameter
+#: list from ``requires_grad``, so this is also the vocabulary of ``set_trainable``.
+TRAINABLE_PARAMS: tuple[str, ...] = ("weights", "means", "covariances")
 
 # Name of Cooper's ``ConstraintType.INEQUALITY``; ``run_training_unrolled`` compares
 # against it by name so its loop body does not import Cooper.
@@ -74,6 +78,27 @@ class TrainingHistory:
     all_final_params: list[dict] = field(default_factory=list)
     target_params: dict | None = None
     snapshots: dict[int, dict] = field(default_factory=dict)
+
+
+def set_trainable(
+    gm: GaussianMixture, trainable: Sequence[str] | None
+) -> GaussianMixture:
+    """Restrict, in place, which of ``gm``'s tensors the training loops may optimise.
+
+    ``GaussianMixture`` marks all three parameter tensors ``requires_grad``, and every
+    loop below builds its optimiser's parameter list by filtering on that flag, so
+    clearing it here is the whole of freezing. ``trainable=None`` is the historical
+    "optimise everything" behaviour and returns ``gm`` untouched.
+
+    Freezing the means and covariances leaves the weights as the only free parameters,
+    which is the *convex* reduction problem: unlike the full problem its global optimum
+    is computable exactly (``src.reduction.weights``).
+    """
+    if trainable is None:
+        return gm
+    for param in TRAINABLE_PARAMS:
+        getattr(gm, param).requires_grad_(param in trainable)
+    return gm
 
 
 def extract_gm_params(gm: GaussianMixture) -> dict:

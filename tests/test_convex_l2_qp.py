@@ -43,7 +43,7 @@ import torch
 from gmtorch import GaussianMixture
 from gmtorch.divergences import l2_divergence
 from gmtorch.optimizer import sum_to_one_hard, weights_positive_hard
-from src.reduction._params import mixture_params
+from src.reduction.params import mixture_params
 from src.reduction.ise import j_s
 from src.reduction.weights import optimal_weights
 from src.training import TrainingConfig, run_training

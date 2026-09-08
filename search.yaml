@@ -21,7 +21,11 @@
 # both drivers; ranges are sampled, so they only work under
 # `python -m src.optuna_search` (the grid driver rejects them by name). An Optuna
 # entry also takes `sampler` (tpe / random), `n_trials` per (dim, loss_fn) study and
-# `feasibility_tolerance`.
+# `feasibility_tolerance`. The objective is always the final divergence -- that is what
+# the training loops minimise, whether or not the base freezes its components.
+#
+# A top-level key starting with `_` is not a search but a YAML anchor block, so several
+# searches can share one axis space instead of repeating it and drifting apart.
 #
 # `lambda` is either a flat list (one axis, applied to every soft constraint) or a
 # map {constraint_name: [...]} (one axis per named constraint, using the constraint
@@ -149,3 +153,61 @@ penalty_schedule_optuna:
     penalty_coefficient:         {low: 0.01, high: 100.0, log: true}
     penalty_growth_factor:       {low: 1.0, high: 1.3}
     penalty_violation_tolerance: [1.0e-4, 1.0e-2]
+
+# --- k = 50 -> 10: the convex and the non-convex problem, same space ---------
+#
+# The pair below is one experiment in two halves, differing in exactly one thing: the
+# base freezes the reduced components (`trainable: [weights]`, the convex problem) or
+# lets them move (the full problem). Axes, budget, dims, divergences and component
+# counts are deliberately identical, so the convex half answers "which hyperparameters
+# solve a problem we *know* is solvable" and the non-convex half answers "do those
+# settings still work when the components move too".
+#
+# Both minimise the divergence. The convex half's exact optimum is a *reference*, not
+# a target: produce it separately with `python -m src.run_convex_weights` and compare
+# afterwards.
+#
+# Both are kept light on purpose: three axes (the two learning rates and the initial
+# \rho, which are what actually decide whether the hard weight constraints bind) and
+# 20 trials. The \rho *schedule* is left at the base's default so it is one thing less
+# to explain in the first pass; add `penalty_growth_factor` and
+# `penalty_violation_tolerance` to the anchor once the picture is clear.
+
+_k50_axes: &k50_axes
+  lr_primal:           {low: 1.0e-4, high: 1.0e-1, log: true}
+  lr_dual:             {low: 1.0e-4, high: 1.0, log: true}
+  penalty_coefficient: {low: 0.01, high: 100.0, log: true}
+
+convex_weights_k50_optuna:
+  base: convex_weights_adam
+  sampler: tpe
+  n_trials: 20
+  n_steps: 100
+  n_inits: 10
+  dims: [1]
+  loss_fns: [l2, cs]
+  k_target: 50
+  k_reduced: 10
+  stagnation_window: 0
+  # Only the simplex constraints are hard here and they are exactly satisfiable, so
+  # the tolerance can be far tighter than the non-convex one. Loosen it if a study
+  # reports no feasible trial at all.
+  feasibility_tolerance: 1.0e-3
+  grid: *k50_axes
+
+nonconvex_hard_moments_k50_optuna:
+  base: hard_moments
+  sampler: tpe
+  n_trials: 20
+  n_steps: 100
+  n_inits: 10
+  dims: [1]
+  loss_fns: [l2, cs]
+  k_target: 50
+  k_reduced: 10
+  stagnation_window: 0
+  # Moment matching is hard-constrained here too, and 1e-4 on it is unreachable for
+  # this base; 1e-2 is a tolerance real runs cross, which is what makes
+  # constraints_func informative rather than "every trial equally infeasible".
+  feasibility_tolerance: 1.0e-2
+  grid: *k50_axes

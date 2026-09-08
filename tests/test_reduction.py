@@ -28,7 +28,7 @@ from gmtorch import GaussianMixture
 from gmtorch.divergences import l2_divergence
 
 from src.reduction import cowa, gmrc, nise
-from src.reduction._params import mixture_params
+from src.reduction.params import mixture_params
 from src.reduction.greedy import runnalls_reduce, west_step
 from src.reduction.ise import gram, j_s
 from src.reduction.kmeans import kl_distance_matrix, kmeans_refine

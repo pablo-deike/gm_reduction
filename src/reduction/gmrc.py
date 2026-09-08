@@ -14,7 +14,7 @@ the means and covariances exactly as its merge produced them.
 
 from gmtorch import GaussianMixture
 
-from src.reduction._params import mixture_params, to_mixture
+from src.reduction.params import mixture_params, to_mixture
 from src.reduction.greedy import runnalls_reduce
 from src.reduction.kmeans import kmeans_refine
 from src.reduction.refine import refine_ise
