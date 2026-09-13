@@ -4,7 +4,11 @@ import argparse
 from pathlib import Path
 
 from src.results_io import SUFFIX, load_results
-from src.utils import plot_all_constraints_grid, plot_loss_grid
+from src.utils import (
+    plot_all_constraints_grid,
+    plot_loss_grid,
+    plot_moment_distance_grid,
+)
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 FIGURES_DIR = Path(__file__).parent.parent / "figures"
@@ -63,6 +67,13 @@ for result_path in sorted(DATA_DIR.glob(f"k*_to_k*/**/*{SUFFIX}")):
             run["loss_fns"],
             title=title,
             output_path=str(out_dir / f"{stem}_loss.png"),
+        )
+        plot_moment_distance_grid(
+            run["results"],
+            run["dims"],
+            run["loss_fns"],
+            title=title,
+            output_path=str(out_dir / f"{stem}_moments.png"),
         )
         plot_all_constraints_grid(
             run["results"],

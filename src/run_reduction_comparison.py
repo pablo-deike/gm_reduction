@@ -37,6 +37,7 @@ from gmtorch.optimizer import sum_to_one_hard, weights_positive_hard
 import polars as pl
 
 from src.inspect_moments import moments
+from src.moments import moment_distances, target_reference
 from src.reduction import cowa, gmrc, nise, runnalls_reduce
 from src.reduction.params import mixture_params, to_mixture
 from src.reduction.ise import j_s
@@ -62,18 +63,25 @@ def _score(
     gm: GaussianMixture,
     weight_violation: float = 0.0,
 ) -> dict:
-    """ISE/NISE plus the raw overall moments of ``target`` and ``gm``.
+    """ISE/NISE, the standardized moment distances, and the raw overall moments.
 
-    Moment-violation metrics are derived from these raw moments in the
-    analysis notebook rather than computed here.
+    ``mean_mahalanobis``/``cov_riemannian`` are the same two numbers the training
+    loops record per step (:mod:`src.moments`), so a classical method and a
+    gradient one are scored on moment conservation the same way. The raw moments
+    are kept alongside them for any other norm the analysis notebook wants.
     """
     ise = float(j_s(*mixture_params(target), *mixture_params(gm)))
     tgt_mean, tgt_cov = moments(target_params)
     mean, cov = moments(extract_gm_params(gm))
+    mean_mahalanobis, cov_riemannian = moment_distances(
+        target_reference(tgt_mean, tgt_cov), mean, cov
+    )
     return {
         "ise": ise,
         "nise": float(nise(target, gm)),
         "weight_violation": weight_violation,
+        "mean_mahalanobis": mean_mahalanobis,
+        "cov_riemannian": cov_riemannian,
         "target_mean": tgt_mean.tolist(),
         "target_cov": tgt_cov.tolist(),
         "reduced_mean": mean.tolist(),

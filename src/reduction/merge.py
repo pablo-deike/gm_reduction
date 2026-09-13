@@ -10,6 +10,10 @@ update (``kmeans.kmeans_refine``). It is also the *only* part of the pipeline th
 preserves global moments: enhanced West with a finite ``gamma`` and the weight QP
 of ``weights.py`` deliberately do not.
 
+Merging *every* component (``indices=None``) is by construction the mixture's own
+overall mean and covariance, which is why ``src.moments`` reports moment conservation
+through this function rather than writing the formula out again.
+
 Parameters are passed as raw ``(weights, means, covariances)`` tensor triples rather
 than as ``GaussianMixture`` objects. A merge loop builds many short-lived
 intermediates, and the ``GaussianMixture`` constructor re-validates every one of

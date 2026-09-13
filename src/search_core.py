@@ -379,12 +379,16 @@ def rows_for_trial(  # noqa: PLR0913
                 "loss_fn": loss_fn.__name__,
                 "divergence": [],
                 "normalized_divergence": [],
+                "mean_mahalanobis": [],
+                "cov_riemannian": [],
                 "augmented_loss": [],
                 "constraints": [],
                 "penalties": [],
                 "steps_run": None,
                 "final_divergence": None,
                 "final_normalized_divergence": None,
+                "final_mean_mahalanobis": None,
+                "final_cov_riemannian": None,
                 "target": None,
                 "finals": [],
             }
@@ -402,6 +406,8 @@ def rows_for_trial(  # noqa: PLR0913
             "loss_fn": loss_fn,
             "divergence": history.divergence,
             "normalized_divergence": history.normalized_divergence,
+            "mean_mahalanobis": history.mean_mahalanobis,
+            "cov_riemannian": history.cov_riemannian,
             "augmented_loss": history.augmented_loss,
             "constraints": [
                 {"name": name, "kind": kinds.get(name), "values": values}
@@ -417,6 +423,12 @@ def rows_for_trial(  # noqa: PLR0913
                 history.normalized_divergence[-1]
                 if history.normalized_divergence
                 else None
+            ),
+            "final_mean_mahalanobis": (
+                history.mean_mahalanobis[-1] if history.mean_mahalanobis else None
+            ),
+            "final_cov_riemannian": (
+                history.cov_riemannian[-1] if history.cov_riemannian else None
             ),
             "target": history.target_params,
             "finals": history.all_final_params,

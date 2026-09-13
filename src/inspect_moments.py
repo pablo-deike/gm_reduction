@@ -2,16 +2,14 @@
 and covariance) of the original (target) GM against the reduced GM.
 
 The parquet stores *per-component* params for the target (`target`) and for every
-random init of the reduced GM (`finals`, one entry per run). We aggregate those
-components into the mixture's overall central moments:
+random init of the reduced GM (`finals`, one entry per run). Aggregating those
+components into the mixture's overall central moments is `src.moments.overall_moments`,
+so this module only tensorises the stored lists and prints; the reduced moments are
+then averaged over the random-init runs.
 
-    mean  = sum_i w_i mu_i
-    cov   = sum_i w_i Sigma_i + sum_i w_i mu_i mu_i^T - mean mean^T
-
-(same definition as GaussianMixture.expectation()/.covariance()). Reduced weights
-are only approximately normalised by the soft constraint, so we renormalise them
-to sum to 1 first (exactly what the GaussianMixture constructor does). The reduced
-moments are then averaged over the random-init runs.
+Reduced weights are only approximately normalised by the soft constraint, and the
+Eq. (19)-(20) shares that `overall_moments` uses divide by their sum, so the printed
+moments are those of the mixture as a density.
 
 Usage:
     uv run python src/inspect_moments.py data/k5_to_k2/lbfgs/reduction_augmented_hard_weight_equality.parquet
@@ -22,20 +20,21 @@ from pathlib import Path
 
 import torch
 
+from src.moments import overall_moments
 from src.results_io import load_results
 
 
 def moments(p: dict) -> tuple[torch.Tensor, torch.Tensor]:
-    """Overall mean and covariance (1st and 2nd central moments) of the mixture."""
-    w = torch.tensor(p["weights"], dtype=torch.double)
-    w = w / w.sum()  # renormalise (soft constraint is only approximate)
-    mu = torch.tensor(p["means"], dtype=torch.double)  # [k, d]
-    cov = torch.tensor(p["covariances"], dtype=torch.double)  # [k, d, d]
+    """Overall mean and covariance (1st and 2nd central moments) of a stored mixture.
 
-    mean = (w[:, None] * mu).sum(0)  # [d]
-    within = (w[:, None, None] * cov).sum(0)  # E[Sigma_i]
-    between = torch.einsum("k,ki,kj->ij", w, mu, mu)  # E[mu mu^T]
-    return mean, within + between - torch.outer(mean, mean)
+    ``p`` is one of the parquet's param structs; the formula itself lives in
+    :func:`src.moments.overall_moments`.
+    """
+    return overall_moments(
+        torch.tensor(p["weights"], dtype=torch.double),
+        torch.tensor(p["means"], dtype=torch.double),  # [k, d]
+        torch.tensor(p["covariances"], dtype=torch.double),  # [k, d, d]
+    )
 
 
 def main(path: str) -> None:

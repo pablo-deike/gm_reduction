@@ -16,6 +16,7 @@ from cooper.penalty_coefficients import (  # type: ignore[attr-defined]
 from gmtorch._gaussian_mixture import GaussianMixture
 from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpec
 
+from src.moments import moment_distances, overall_moments, target_reference
 from src.normalization import dimensionless, target_energy
 
 SIGMA = 1e-4
@@ -47,6 +48,22 @@ class TrainingHistory:
         ``divergence``.
     augmented_loss
         Total loss including soft-constraint penalties at each step.
+    mean_mahalanobis
+        Mahalanobis distance at each step between the *overall* mean of the
+        reduced mixture and that of the target, whitened by the target's own
+        overall covariance (:mod:`src.moments`). Dimensionless and invariant
+        under any affine map of the state space, so it is comparable across
+        ``dim``, ``loss_fn`` and target generator; ``0`` for a perfect match.
+        Not the same as the ``first_moment`` constraint violation, which is an
+        unwhitened component-wise residual in the units of the space.
+    cov_riemannian
+        Affine-invariant Riemannian (geodesic) distance at each step between the
+        overall covariances of the reduced mixture and the target,
+        ``\sqrt{\sum_i \log^2 \lambda_i}`` over the generalized eigenvalues.
+        ``0`` for a perfect match, symmetric in the two mixtures, and it scores
+        ``2\Sigma`` and ``\Sigma / 2`` identically — which a Frobenius difference
+        does not. Reported only, like ``mean_mahalanobis``: the loops still
+        optimise and early-stop on ``divergence``.
     steps_run
         Number of steps actually executed before the early stop, recorded
         *before* the histories are right-padded back to ``config.n_steps``.
@@ -83,6 +100,8 @@ class TrainingHistory:
     divergence: list[float]
     normalized_divergence: list[float]
     augmented_loss: list[float]
+    mean_mahalanobis: list[float] = field(default_factory=list)
+    cov_riemannian: list[float] = field(default_factory=list)
     steps_run: int = 0
     constraint_violations: dict[str, list[float]] = field(default_factory=dict)
     penalty_coefficients: dict[str, list[float]] = field(default_factory=dict)
@@ -149,6 +168,21 @@ def _right_pad(series: list[float], length: int) -> None:
     """
     if series and len(series) < length:
         series.extend([series[-1]] * (length - len(series)))
+
+
+def _record_moment_distances(
+    reduced_gm: GaussianMixture,
+    reference: tuple[torch.Tensor, torch.Tensor],
+    mean_distances: list[float],
+    cov_distances: list[float],
+) -> None:
+    """Append this step's standardized moment distances (:mod:`src.moments`)."""
+    mean_distance, cov_distance = moment_distances(
+        reference,
+        *overall_moments(reduced_gm.weights, reduced_gm.means, reduced_gm.covariances),
+    )
+    mean_distances.append(mean_distance)
+    cov_distances.append(cov_distance)
 
 
 def _record_violations(
@@ -313,9 +347,15 @@ def run_training(
     )
     divergence_history: list[float] = []
     normalized_history: list[float] = []
+    mean_distance_history: list[float] = []
+    cov_distance_history: list[float] = []
     # Constant for the whole run, so the dimensionless curve costs one Gram build
-    # here and nothing per step (``src.normalization``).
+    # here and the moment distances one Cholesky, and nothing per step
+    # (``src.normalization``, ``src.moments``).
     energy = target_energy(target_gm)
+    reference = target_reference(
+        *overall_moments(target_gm.weights, target_gm.means, target_gm.covariances)
+    )
     augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
@@ -349,6 +389,9 @@ def run_training(
                 raw = loss_fn(reduced_gm, target_gm).item()
                 divergence_history.append(raw)
                 normalized_history.append(dimensionless(loss_fn, raw, energy))
+                _record_moment_distances(
+                    reduced_gm, reference, mean_distance_history, cov_distance_history
+                )
                 _record_violations(
                     reduced_gm,
                     target_gm,
@@ -394,6 +437,9 @@ def run_training(
                 raw = loss_fn(reduced_gm, target_gm).item()
                 divergence_history.append(raw)
                 normalized_history.append(dimensionless(loss_fn, raw, energy))
+                _record_moment_distances(
+                    reduced_gm, reference, mean_distance_history, cov_distance_history
+                )
                 _record_violations(
                     reduced_gm,
                     target_gm,
@@ -413,6 +459,8 @@ def run_training(
     for series in (
         divergence_history,
         normalized_history,
+        mean_distance_history,
+        cov_distance_history,
         augmented_loss_history,
         *constraint_history.values(),
         *penalty_history.values(),
@@ -427,6 +475,8 @@ def run_training(
     return TrainingHistory(
         divergence=divergence_history,
         normalized_divergence=normalized_history,
+        mean_mahalanobis=mean_distance_history,
+        cov_riemannian=cov_distance_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
         constraint_violations=constraint_history,
@@ -522,9 +572,15 @@ def run_training_unrolled(
 
     divergence_history: list[float] = []
     normalized_history: list[float] = []
+    mean_distance_history: list[float] = []
+    cov_distance_history: list[float] = []
     # Constant for the whole run, so the dimensionless curve costs one Gram build
-    # here and nothing per step (``src.normalization``).
+    # here and the moment distances one Cholesky, and nothing per step
+    # (``src.normalization``, ``src.moments``).
     energy = target_energy(target_gm)
+    reference = target_reference(
+        *overall_moments(target_gm.weights, target_gm.means, target_gm.covariances)
+    )
     augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
@@ -591,6 +647,9 @@ def run_training_unrolled(
             raw = loss_fn(prediction_gm, target_gm).item()
             divergence_history.append(raw)
             normalized_history.append(dimensionless(loss_fn, raw, energy))
+            _record_moment_distances(
+                prediction_gm, reference, mean_distance_history, cov_distance_history
+            )
             _record_violations(
                 prediction_gm,
                 target_gm,
@@ -607,6 +666,8 @@ def run_training_unrolled(
     for series in (
         divergence_history,
         normalized_history,
+        mean_distance_history,
+        cov_distance_history,
         augmented_loss_history,
         *constraint_history.values(),
     ):
@@ -620,6 +681,8 @@ def run_training_unrolled(
     return TrainingHistory(
         divergence=divergence_history,
         normalized_divergence=normalized_history,
+        mean_mahalanobis=mean_distance_history,
+        cov_riemannian=cov_distance_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
         constraint_violations=constraint_history,
@@ -700,9 +763,15 @@ def run_training_without_roll(
 
     divergence_history: list[float] = []
     normalized_history: list[float] = []
+    mean_distance_history: list[float] = []
+    cov_distance_history: list[float] = []
     # Constant for the whole run, so the dimensionless curve costs one Gram build
-    # here and nothing per step (``src.normalization``).
+    # here and the moment distances one Cholesky, and nothing per step
+    # (``src.normalization``, ``src.moments``).
     energy = target_energy(target_gm)
+    reference = target_reference(
+        *overall_moments(target_gm.weights, target_gm.means, target_gm.covariances)
+    )
     augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
@@ -770,6 +839,9 @@ def run_training_without_roll(
             raw = loss_fn(reduced_gm, target_gm).item()
             divergence_history.append(raw)
             normalized_history.append(dimensionless(loss_fn, raw, energy))
+            _record_moment_distances(
+                reduced_gm, reference, mean_distance_history, cov_distance_history
+            )
             _record_violations(
                 reduced_gm,
                 target_gm,
@@ -797,6 +869,8 @@ def run_training_without_roll(
     for series in (
         divergence_history,
         normalized_history,
+        mean_distance_history,
+        cov_distance_history,
         augmented_loss_history,
         *constraint_history.values(),
         *penalty_history.values(),
@@ -811,6 +885,8 @@ def run_training_without_roll(
     return TrainingHistory(
         divergence=divergence_history,
         normalized_divergence=normalized_history,
+        mean_mahalanobis=mean_distance_history,
+        cov_riemannian=cov_distance_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
         constraint_violations=constraint_history,
@@ -899,9 +975,15 @@ def run_training_softmax_without_roll(
 
     divergence_history: list[float] = []
     normalized_history: list[float] = []
+    mean_distance_history: list[float] = []
+    cov_distance_history: list[float] = []
     # Constant for the whole run, so the dimensionless curve costs one Gram build
-    # here and nothing per step (``src.normalization``).
+    # here and the moment distances one Cholesky, and nothing per step
+    # (``src.normalization``, ``src.moments``).
     energy = target_energy(target_gm)
+    reference = target_reference(
+        *overall_moments(target_gm.weights, target_gm.means, target_gm.covariances)
+    )
     augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
@@ -972,6 +1054,9 @@ def run_training_softmax_without_roll(
             raw = loss_fn(reduced_gm, target_gm).item()
             divergence_history.append(raw)
             normalized_history.append(dimensionless(loss_fn, raw, energy))
+            _record_moment_distances(
+                reduced_gm, reference, mean_distance_history, cov_distance_history
+            )
             _record_violations(
                 reduced_gm,
                 target_gm,
@@ -999,6 +1084,8 @@ def run_training_softmax_without_roll(
     for series in (
         divergence_history,
         normalized_history,
+        mean_distance_history,
+        cov_distance_history,
         augmented_loss_history,
         *constraint_history.values(),
         *penalty_history.values(),
@@ -1016,6 +1103,8 @@ def run_training_softmax_without_roll(
     return TrainingHistory(
         divergence=divergence_history,
         normalized_divergence=normalized_history,
+        mean_mahalanobis=mean_distance_history,
+        cov_riemannian=cov_distance_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
         constraint_violations=constraint_history,

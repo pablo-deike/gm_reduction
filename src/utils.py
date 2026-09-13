@@ -100,9 +100,9 @@ def constraint_kinds_from_config(config: TrainingConfig) -> dict[str, str]:
 def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
     """Average per-step metrics across multiple training runs.
 
-    Scalar histories (divergence, normalised divergence, loss, violations,
-    penalty coefficients) are averaged element-wise, as is ``steps_run``
-    (rounded, so it stays an integer step count).
+    Scalar histories (divergence, normalised divergence, moment distances,
+    loss, violations, penalty coefficients) are averaged element-wise, as is
+    ``steps_run`` (rounded, so it stays an integer step count).
     ``all_final_params`` is collected as-is from every run so no information
     is lost — callers get one param dict per initialisation.
     """
@@ -113,6 +113,8 @@ def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
         normalized_divergence=np.mean(
             [r.normalized_divergence for r in runs], axis=0
         ).tolist(),
+        mean_mahalanobis=np.mean([r.mean_mahalanobis for r in runs], axis=0).tolist(),
+        cov_riemannian=np.mean([r.cov_riemannian for r in runs], axis=0).tolist(),
         augmented_loss=np.mean([r.augmented_loss for r in runs], axis=0).tolist(),
         steps_run=round(float(np.mean([r.steps_run for r in runs]))),
         constraint_violations={
@@ -232,6 +234,52 @@ def plot_loss_grid(
             ax.set_title(f"{_loss_fn_label(loss_fn)}, $d={dim}$")
             ax.set_xlabel("Training step")
             ax.set_ylabel("Loss")
+    fig.suptitle(title, fontsize=13, wrap=True)
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=300, bbox_inches="tight", pad_inches=0.2)
+
+
+def plot_moment_distance_grid(
+    results: dict[tuple[int, str], TrainingHistory],
+    dims: list[int],
+    loss_fns: list[str],
+    title: str,
+    output_path: str,
+) -> None:
+    """Plot both standardized moment distances in a (dims x loss_fns) grid.
+
+    The two curves share one log axis per cell: both are dimensionless, both are
+    ``0`` at a perfect match, and neither carries the units of the state space,
+    so they are on a comparable scale in a way raw moment residuals are not
+    (:mod:`src.moments`).
+
+    Silently skips a cell whose history has no moment distances, which is what a
+    Parquet written before they were recorded reads back as.
+    """
+    fig, axes = plt.subplots(
+        len(dims),
+        len(loss_fns),
+        figsize=(max(5 * len(loss_fns), 8), 4 * len(dims)),
+        squeeze=False,
+    )
+    for row, dim in enumerate(dims):
+        for col, loss_fn in enumerate(loss_fns):
+            ax = axes[row, col]
+            history = results[(dim, loss_fn)]
+            if not history.mean_mahalanobis:
+                ax.set_axis_off()
+                continue
+            ax.plot(history.mean_mahalanobis, label="Mean (Mahalanobis)")
+            ax.plot(
+                history.cov_riemannian,
+                label="Covariance (Riemannian)",
+                linestyle="--",
+            )
+            ax.set_yscale("log")
+            ax.legend(fontsize=8)
+            ax.set_title(f"{_loss_fn_label(loss_fn)}, $d={dim}$")
+            ax.set_xlabel("Training step")
+            ax.set_ylabel("Distance to target moments")
     fig.suptitle(title, fontsize=13, wrap=True)
     fig.tight_layout()
     fig.savefig(output_path, dpi=300, bbox_inches="tight", pad_inches=0.2)
