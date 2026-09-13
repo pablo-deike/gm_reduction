@@ -16,6 +16,8 @@ from cooper.penalty_coefficients import (  # type: ignore[attr-defined]
 from gmtorch._gaussian_mixture import GaussianMixture
 from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpec
 
+from src.normalization import dimensionless, target_energy
+
 SIGMA = 1e-4
 
 #: The reduced-GM tensors a run may optimise. Every loop below takes its parameter
@@ -35,6 +37,14 @@ class TrainingHistory:
     ----------
     divergence
         Bare divergence at each step (no constraint penalties).
+    normalized_divergence
+        The same divergence at each step, made dimensionless against the
+        target's own energy (:mod:`src.normalization`): ``0`` for a perfect
+        match, ``1`` at that divergence's worst case, so the curve is comparable
+        across ``dim``, ``loss_fn`` and target generator.
+        ``NaN`` throughout for a divergence with no dimensionless form
+        (``jr2``). Reported only — the loops still optimise and early-stop on
+        ``divergence``.
     augmented_loss
         Total loss including soft-constraint penalties at each step.
     steps_run
@@ -71,6 +81,7 @@ class TrainingHistory:
     """
 
     divergence: list[float]
+    normalized_divergence: list[float]
     augmented_loss: list[float]
     steps_run: int = 0
     constraint_violations: dict[str, list[float]] = field(default_factory=dict)
@@ -301,6 +312,10 @@ def run_training(
         lr=config.lr_primal,
     )
     divergence_history: list[float] = []
+    normalized_history: list[float] = []
+    # Constant for the whole run, so the dimensionless curve costs one Gram build
+    # here and nothing per step (``src.normalization``).
+    energy = target_energy(target_gm)
     augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
@@ -331,7 +346,9 @@ def run_training(
             # so index 0 is the untouched initialisation and every entry lines up with
             # the augmented loss below (``roll`` also reports its cmp_state pre-step).
             with torch.no_grad():
-                divergence_history.append(loss_fn(reduced_gm, target_gm).item())
+                raw = loss_fn(reduced_gm, target_gm).item()
+                divergence_history.append(raw)
+                normalized_history.append(dimensionless(loss_fn, raw, energy))
                 _record_violations(
                     reduced_gm,
                     target_gm,
@@ -374,7 +391,9 @@ def run_training(
             loss = state.loss
             # Record the state *entering* this step (see the hard-constraint branch).
             with torch.no_grad():
-                divergence_history.append(loss_fn(reduced_gm, target_gm).item())
+                raw = loss_fn(reduced_gm, target_gm).item()
+                divergence_history.append(raw)
+                normalized_history.append(dimensionless(loss_fn, raw, energy))
                 _record_violations(
                     reduced_gm,
                     target_gm,
@@ -393,6 +412,7 @@ def run_training(
     steps_run = len(divergence_history)
     for series in (
         divergence_history,
+        normalized_history,
         augmented_loss_history,
         *constraint_history.values(),
         *penalty_history.values(),
@@ -406,6 +426,7 @@ def run_training(
     )
     return TrainingHistory(
         divergence=divergence_history,
+        normalized_divergence=normalized_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
         constraint_violations=constraint_history,
@@ -500,6 +521,10 @@ def run_training_unrolled(
     )
 
     divergence_history: list[float] = []
+    normalized_history: list[float] = []
+    # Constant for the whole run, so the dimensionless curve costs one Gram build
+    # here and nothing per step (``src.normalization``).
+    energy = target_energy(target_gm)
     augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
@@ -563,7 +588,9 @@ def run_training_unrolled(
 
         augmented_loss_history.append(loss.item())
         with torch.no_grad():
-            divergence_history.append(loss_fn(prediction_gm, target_gm).item())
+            raw = loss_fn(prediction_gm, target_gm).item()
+            divergence_history.append(raw)
+            normalized_history.append(dimensionless(loss_fn, raw, energy))
             _record_violations(
                 prediction_gm,
                 target_gm,
@@ -579,6 +606,7 @@ def run_training_unrolled(
     steps_run = len(divergence_history)
     for series in (
         divergence_history,
+        normalized_history,
         augmented_loss_history,
         *constraint_history.values(),
     ):
@@ -591,6 +619,7 @@ def run_training_unrolled(
     )
     return TrainingHistory(
         divergence=divergence_history,
+        normalized_divergence=normalized_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
         constraint_violations=constraint_history,
@@ -670,6 +699,10 @@ def run_training_without_roll(
     )
 
     divergence_history: list[float] = []
+    normalized_history: list[float] = []
+    # Constant for the whole run, so the dimensionless curve costs one Gram build
+    # here and nothing per step (``src.normalization``).
+    energy = target_energy(target_gm)
     augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
@@ -734,7 +767,9 @@ def run_training_without_roll(
         assert cmp_state.loss is not None
         augmented_loss_history.append(cmp_state.loss.item())
         with torch.no_grad():
-            divergence_history.append(loss_fn(reduced_gm, target_gm).item())
+            raw = loss_fn(reduced_gm, target_gm).item()
+            divergence_history.append(raw)
+            normalized_history.append(dimensionless(loss_fn, raw, energy))
             _record_violations(
                 reduced_gm,
                 target_gm,
@@ -761,6 +796,7 @@ def run_training_without_roll(
     steps_run = len(divergence_history)
     for series in (
         divergence_history,
+        normalized_history,
         augmented_loss_history,
         *constraint_history.values(),
         *penalty_history.values(),
@@ -774,6 +810,7 @@ def run_training_without_roll(
     )
     return TrainingHistory(
         divergence=divergence_history,
+        normalized_divergence=normalized_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
         constraint_violations=constraint_history,
@@ -861,6 +898,10 @@ def run_training_softmax_without_roll(
     )
 
     divergence_history: list[float] = []
+    normalized_history: list[float] = []
+    # Constant for the whole run, so the dimensionless curve costs one Gram build
+    # here and nothing per step (``src.normalization``).
+    energy = target_energy(target_gm)
     augmented_loss_history: list[float] = []
     constraint_history: dict[str, list[float]] = {
         **{name: [] for name in config.hard_constraints},
@@ -928,7 +969,9 @@ def run_training_softmax_without_roll(
         assert cmp_state.loss is not None
         augmented_loss_history.append(cmp_state.loss.item())
         with torch.no_grad():
-            divergence_history.append(loss_fn(reduced_gm, target_gm).item())
+            raw = loss_fn(reduced_gm, target_gm).item()
+            divergence_history.append(raw)
+            normalized_history.append(dimensionless(loss_fn, raw, energy))
             _record_violations(
                 reduced_gm,
                 target_gm,
@@ -955,6 +998,7 @@ def run_training_softmax_without_roll(
     steps_run = len(divergence_history)
     for series in (
         divergence_history,
+        normalized_history,
         augmented_loss_history,
         *constraint_history.values(),
         *penalty_history.values(),
@@ -971,6 +1015,7 @@ def run_training_softmax_without_roll(
     )
     return TrainingHistory(
         divergence=divergence_history,
+        normalized_divergence=normalized_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
         constraint_violations=constraint_history,

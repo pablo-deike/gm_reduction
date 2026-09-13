@@ -378,11 +378,13 @@ def rows_for_trial(  # noqa: PLR0913
                 "dim": dim,
                 "loss_fn": loss_fn.__name__,
                 "divergence": [],
+                "normalized_divergence": [],
                 "augmented_loss": [],
                 "constraints": [],
                 "penalties": [],
                 "steps_run": None,
                 "final_divergence": None,
+                "final_normalized_divergence": None,
                 "target": None,
                 "finals": [],
             }
@@ -399,6 +401,7 @@ def rows_for_trial(  # noqa: PLR0913
             "dim": dim,
             "loss_fn": loss_fn,
             "divergence": history.divergence,
+            "normalized_divergence": history.normalized_divergence,
             "augmented_loss": history.augmented_loss,
             "constraints": [
                 {"name": name, "kind": kinds.get(name), "values": values}
@@ -410,6 +413,11 @@ def rows_for_trial(  # noqa: PLR0913
             ],
             "steps_run": history.steps_run,
             "final_divergence": history.divergence[-1] if history.divergence else None,
+            "final_normalized_divergence": (
+                history.normalized_divergence[-1]
+                if history.normalized_divergence
+                else None
+            ),
             "target": history.target_params,
             "finals": history.all_final_params,
         }

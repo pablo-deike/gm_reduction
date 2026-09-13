@@ -87,6 +87,11 @@ def nise(original: GaussianMixture, reduced: GaussianMixture) -> Tensor:
     ``(J_NN - 2 J_NL + J_LL) / (J_NN + J_LL)``: the ISE scaled by the mixtures' own
     energy, so it is comparable across targets of different sharpness.
 
+    Not the same quantity as :mod:`src.normalization`'s dimensionless ISE, which
+    divides by ``J_NN`` alone. This one is the paper's, kept so the reduction
+    comparison stays comparable with Crouse et al.; that one has a denominator
+    that does not move during a run. See :func:`src.normalization.dimensionless`.
+
     Returned detached — this is a reported metric, not a training loss. Use
     :data:`ise` (i.e. ``l2_divergence``) when a gradient is wanted.
     """

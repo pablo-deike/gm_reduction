@@ -4,18 +4,20 @@ One Parquet file per experiment, one row per ``(dim, loss_fn)`` — the curves a
 params live in list/struct cells, mirroring the old ``results`` dict:
 
     stem | title | k_target | k_reduced | target_gen | init_gen | trainable | dim | loss_fn
-        | divergence:     list[f64]                            # whole curve in one cell
-        | augmented_loss: list[f64]
-        | constraints:    list[struct{name, kind, values: list[f64]}]  # per-constraint curve + kind
-        | target:         struct{weights, means, covariances}          # GM being reduced
-        | finals:         list[struct{weights, means, covariances}]    # one per init
+        | divergence:            list[f64]                     # whole curve in one cell
+        | normalized_divergence: list[f64]                     # dimensionless; NaN for jr2
+        | augmented_loss:        list[f64]
+        | constraints:           list[struct{name, kind, values: list[f64]}]  # per-constraint curve + kind
+        | target:                struct{weights, means, covariances}   # GM being reduced
+        | finals:                list[struct{weights, means, covariances}]  # one per init
 
 ``target_gen``/``init_gen`` name the ``generators.yaml`` entries the target and the
 reduced initialisations were drawn from, or are null for the historical
 ``GaussianMixture.random`` draw — so a saved run records how its data was made.
 ``trainable`` records which reduced-GM parameters the run optimised (null = all
 three), which is what separates a convex weights-only run from the full problem.
-All three read back as ``None`` for files written before they existed.
+All three read back as ``None`` for files written before they existed, and
+``normalized_divergence`` reads back as an empty list for the same reason.
 
 Per-constraint data is a *list* of structs (not a struct keyed by name) so an
 experiment with no constraints serialises fine — an empty list is valid Parquet,
@@ -60,6 +62,7 @@ def save_results(
             "dim": dim,
             "loss_fn": loss_fn,
             "divergence": h.divergence,
+            "normalized_divergence": h.normalized_divergence,
             "augmented_loss": h.augmented_loss,
             "constraints": [
                 {"name": name, "kind": constraint_kinds.get(name), "values": values}
@@ -91,6 +94,7 @@ def load_results(path: Path) -> dict:
     results = {
         (r["dim"], r["loss_fn"]): TrainingHistory(
             divergence=r["divergence"],
+            normalized_divergence=r.get("normalized_divergence") or [],
             augmented_loss=r["augmented_loss"],
             constraint_violations={c["name"]: c["values"] for c in r["constraints"]},
             all_final_params=r["finals"],

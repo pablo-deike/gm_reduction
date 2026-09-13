@@ -169,6 +169,7 @@ def _gm_from_params(params: dict) -> GaussianMixture:
 def _history_from_dict(d: dict) -> TrainingHistory:
     return TrainingHistory(
         divergence=d["divergence"],
+        normalized_divergence=d.get("normalized_divergence", []),
         augmented_loss=d["augmented_loss"],
         constraint_violations=d.get("constraint_violations", {}),
         all_final_params=d.get("all_final_params", []),
@@ -196,6 +197,7 @@ def save_reduction(
         "reduced": extract_gm_params(reduced_gm),
         "history": {
             "divergence": history.divergence,
+            "normalized_divergence": history.normalized_divergence,
             "augmented_loss": history.augmented_loss,
             "constraint_violations": history.constraint_violations,
             "all_final_params": history.all_final_params,

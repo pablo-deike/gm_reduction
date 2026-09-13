@@ -100,9 +100,9 @@ def constraint_kinds_from_config(config: TrainingConfig) -> dict[str, str]:
 def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
     """Average per-step metrics across multiple training runs.
 
-    Scalar histories (divergence, loss, violations, penalty coefficients) are
-    averaged element-wise, as is ``steps_run`` (rounded, so it stays an integer
-    step count).
+    Scalar histories (divergence, normalised divergence, loss, violations,
+    penalty coefficients) are averaged element-wise, as is ``steps_run``
+    (rounded, so it stays an integer step count).
     ``all_final_params`` is collected as-is from every run so no information
     is lost — callers get one param dict per initialisation.
     """
@@ -110,6 +110,9 @@ def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
     penalty_names = list(runs[0].penalty_coefficients)
     return TrainingHistory(
         divergence=np.mean([r.divergence for r in runs], axis=0).tolist(),
+        normalized_divergence=np.mean(
+            [r.normalized_divergence for r in runs], axis=0
+        ).tolist(),
         augmented_loss=np.mean([r.augmented_loss for r in runs], axis=0).tolist(),
         steps_run=round(float(np.mean([r.steps_run for r in runs]))),
         constraint_violations={
