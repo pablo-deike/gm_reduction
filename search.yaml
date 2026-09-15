@@ -259,3 +259,44 @@ nonconvex_hard_moments_k50_optuna_lbfgs:
   # constraints_func informative rather than "every trial equally infeasible".
   feasibility_tolerance: 1.0e-2
   grid: *k50_axes_lbfgs
+
+# --- 64 -> 4 from the quadrant initialisation -------------------------------
+#
+# The base starts *at* the moment-matched collapse of its own target, so unlike
+# every search above this one does not ask "can the optimiser find a good point"
+# -- it starts at one. The first 50-step run showed the opposite failure: the
+# divergence barely moves (l2 went 0.005374 -> 0.005375, i.e. up) while the
+# hard moment constraints drift off and oscillate, second_moment reaching ~1e-2
+# to 4e-2. The optimiser is trading feasibility for nothing.
+#
+# So the axes here are exactly the ones that govern the primal-dual dynamics:
+# the dual step, the initial \rho and its schedule. `lr_dual` is extended an
+# order of magnitude below the usual 1e-4 floor and capped at 1e-1 rather than
+# 1.0, because the observed failure is an over-aggressive dual, not a slow one.
+# `max_iter` / `history_size` are deliberately left at the base's 10 / 10 -- add
+# them to the grid once the \rho picture is clear.
+#
+# feasibility_tolerance is 1e-3 and cannot go much lower: the training loops
+# reparameterise \Sigma = L L^T after adding SIGMA = 1e-4 to the Cholesky
+# factor's diagonal (src/training.py:22), which by itself puts the *exact*
+# initialisation at a second_moment violation of ~2.3e-4 before any step is
+# taken. 1e-2 would be useless here -- it admits violations 40x that floor,
+# which is the drift the search is supposed to reject.
+grid_quadrant_optuna:
+  base: grid_quadrant_hard_moments
+  sampler: tpe
+  n_trials: 40
+  n_steps: 50
+  n_inits: 1             # the initialisation is deterministic
+  dims: [2]
+  loss_fns: [l2, jr2, cs]
+  k_target: 64
+  k_reduced: 4
+  stagnation_window: 0
+  feasibility_tolerance: 1.0e-3
+  grid:
+    lr_primal:                   {low: 1.0e-4, high: 1.0e-1, log: true}
+    lr_dual:                     {low: 1.0e-5, high: 1.0e-1, log: true}
+    penalty_coefficient:         {low: 0.01, high: 100.0, log: true}
+    penalty_growth_factor:       {low: 1.0, high: 1.3}
+    penalty_violation_tolerance: [1.0e-4, 1.0e-3, 1.0e-2]

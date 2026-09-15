@@ -357,3 +357,25 @@ hexagon_hard_weight_soft_moments:
     positive:      {type: weights_positive, kind: hard}
     first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
     second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
+
+# The reduced GM starts at the moment-matched collapse of the target: four
+# quadrant Gaussians that already preserve the global mean and covariance, so the
+# hard moment constraints are satisfied at step 0. Only valid at k_target = 64,
+# k_reduced = 4, dim = 2 (see generators.yaml). The initialisation is
+# deterministic -- run it with --n-inits 1, or average identical curves.
+grid_quadrant_hard_moments:
+  title: 'Uniform-Box Grid Target from the Quadrant Moment-Matched Initialisation, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs 
+  stem: reduction_grid_quadrant_hard_moments
+  n_steps: 50
+  loss_fns: [l2, jr2, cs]
+  augmented: true
+  solver: lbfgs
+  target_gen: uniform_box
+  init_gen: uniform_box
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}

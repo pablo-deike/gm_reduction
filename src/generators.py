@@ -34,7 +34,10 @@ a different name for each.
 
 Extension points: a new *shape* is a new ``r^*`` branch in ``Region.support``; a
 new *limit* is a new field on ``GeneratorSpec`` (and a line in the manifest
-header).
+header). A placement that does not factor into ``spacing`` / ``region`` /
+``fill`` at all is a third kind: its own builder plus one ``GeneratorSpec``
+field that short-circuits ``build``. ``grid`` is the only one, and folding it
+back into the polar form is left for a future refactor.
 
 Example
 -------
@@ -201,6 +204,46 @@ def _place(
 
 
 # ---------------------------------------------------------------------------
+# Grid placement: the uniform-on-a-box approximation
+# ---------------------------------------------------------------------------
+
+
+def _grid_gm(k: int, dim: int, side: float) -> GaussianMixture:
+    """Moment-matched Gaussian approximation of the uniform on a box.
+
+    The box ``[-L/2, L/2]^{dim}`` of side ``L = side`` is cut into ``k = m^{dim}``
+    subcells of side ``\\Delta = L / m``. Component ``i`` is the moment-matched
+    Gaussian of the uniform restricted to subcell ``i``: ``\\mu_i`` is that
+    subcell's centre and, its coordinates being independent uniforms on an
+    interval of length ``\\Delta``, ``\\Sigma_i = (\\Delta^2 / 12) I``. Weights
+    are uniform, ``w_i = 1 / k``.
+
+    The law of total covariance makes the family self-consistent across
+    resolutions: merging the cells of a fine grid quadrant by quadrant
+    reproduces the coarser grid on the *same* box exactly, so one entry serves
+    both as a target and as the moment-matched initialisation of its own
+    reduction.
+
+    Deliberately independent of the ``x = r u`` placement above: ``region``,
+    ``fill``, ``spacing`` and the ``jitter`` / ``std_range`` / ``weight_range``
+    limits play no part, and the build is deterministic, so ``seed`` is unused.
+    ``k`` is assumed to be a perfect ``dim``-th power.
+    """
+    m = round(k ** (1.0 / dim))
+    delta = side / m
+    offsets = delta * (np.arange(m) - (m - 1) / 2.0)
+    means = np.stack(np.meshgrid(*([offsets] * dim), indexing="ij"), axis=-1)
+    covariances = np.repeat((delta**2 / 12.0 * np.eye(dim))[None], k, axis=0)
+    return GaussianMixture(
+        n_components=k,
+        dim=dim,
+        weights=torch.tensor(np.full(k, 1.0 / k), dtype=torch.float32),
+        means=torch.tensor(means.reshape(k, dim), dtype=torch.float32),
+        covariances=torch.tensor(covariances, dtype=torch.float32),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Generator specification
 # ---------------------------------------------------------------------------
 
@@ -223,6 +266,7 @@ class GeneratorSpec:
     jitter: float = 0.2  # std of the gaussian noise added to the means
     std_range: tuple[float, float] = (0.35, 0.7)  # per-axis component std
     weight_range: tuple[float, float] = (0.4, 1.0)  # weights, renormalised after
+    grid: dict | None = None  # {side: L}: self-contained build, see `_grid_gm`
 
     def __post_init__(self) -> None:
         if isinstance(self.region, dict):
@@ -255,7 +299,12 @@ class GeneratorSpec:
         \\ldots, \\sigma_{id}^2)`` with each ``\\sigma_{ij} \\sim
         U(std\\_range)``; weights are drawn from ``U(weight\\_range)`` and
         normalised so ``\\sum_i w_i = 1``.
+
+        ``grid`` short-circuits all of that: it builds the box grid directly and
+        ignores every other field, ``seed`` included.
         """
+        if self.grid is not None:
+            return _grid_gm(k=k, dim=dim, **self.grid)
         axes = list(range(dim)) if self.axes is None else list(self.axes)
         if any(not 0 <= a < dim for a in axes):
             raise ValueError(f"{self.name!r}: axes {axes} out of range for dim {dim}")

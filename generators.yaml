@@ -22,6 +22,8 @@
 #   jitter: 0.2           # std of the gaussian noise added to the means
 #   std_range: [0.35, 0.7]    # per-axis component std (diagonal covariances)
 #   weight_range: [0.4, 1.0]  # weights, renormalised to sum to one afterwards
+#   grid: null            # {side: L} -- self-contained grid build; ignores every
+#                         #   field above (see the uniform_box entry)
 #
 # See src/generators.py for the math: a new shape is one r*(u) branch, a new
 # limit is one GeneratorSpec field.
@@ -83,3 +85,20 @@ init_spread:
   jitter: 0.0
   std_range: [0.8, 1.5]
   weight_range: [1.0, 1.0]
+
+# --- grid on a box (target and initialisation at two resolutions) -----------
+
+# Self-contained: `grid` short-circuits the radial placement, so none of `region`
+# / `fill` / `spacing` / `jitter` / `std_range` / `weight_range` apply here. The
+# box [-L/2, L/2]^dim is cut into k = m^dim subcells of side Delta = L/m, and
+# component i is the moment-matched Gaussian of the uniform on subcell i:
+# mu_i at the subcell centre, Sigma_i = (Delta^2 / 12) I, w_i = 1/k.
+#
+# k MUST be a perfect dim-th power -- nothing checks this. Name it for both
+# target_gen and init_gen and let the component counts pick the resolution:
+#   k = 64, dim = 2 -> the 8x8 grid,   Delta = L/8 = 1,     Sigma_i  = (1/12) I
+#   k =  4, dim = 2 -> the quadrants,  mu'_k = +-L/4 = +-2, Sigma'_k = (L^2/48) I
+# The two agree exactly by the law of total covariance, so the k = 4 build is the
+# moment-matched collapse of the k = 64 one. Only dim = 2 gives 2^dim = 4.
+uniform_box:
+  grid: {side: 8.0}
