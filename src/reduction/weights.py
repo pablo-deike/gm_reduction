@@ -128,7 +128,12 @@ def _as_numpy(h_1: Tensor, b: Tensor) -> tuple[np.ndarray, np.ndarray]:
 
 
 def solve_weights_qp(
-    h_1: Tensor, a: Tensor, *, n_starts: int = 25, seed: int = 0
+    h_1: Tensor,
+    a: Tensor,
+    *,
+    n_starts: int = 25,
+    seed: int = 0,
+    starts: Sequence[np.ndarray] | None = None,
 ) -> Tensor:
     r"""Solve ``min \frac{1}{2} w^T H_1 w - b^T w`` over the probability simplex.
 
@@ -142,8 +147,14 @@ def solve_weights_qp(
         The linear term ``H_2^T w`` of shape ``(L,)``.
     n_starts : int
         Number of extra Dirichlet-random restarts on top of the uniform start.
+        Ignored when ``starts`` is given.
     seed : int
         Seed for those restarts.
+    starts : Sequence[np.ndarray] | None
+        Explicit starting points, replacing the default uniform-plus-Dirichlet set.
+        The problem is convex, so this changes nothing about the optimum; it exists so
+        a caller can ask *where a particular start converges to* — a perturbation study
+        seeding SLSQP near a known optimum, say.
 
     Returns
     -------
@@ -161,10 +172,11 @@ def solve_weights_qp(
         }
     ]
 
-    rng = np.random.default_rng(seed)
-    starts = [np.full(n_weights, 1.0 / n_weights)] + [
-        rng.dirichlet(np.ones(n_weights)) for _ in range(n_starts)
-    ]
+    if starts is None:
+        rng = np.random.default_rng(seed)
+        starts = [np.full(n_weights, 1.0 / n_weights)] + [
+            rng.dirichlet(np.ones(n_weights)) for _ in range(n_starts)
+        ]
 
     best_w, _ = _multistart_slsqp(
         lambda w: float(0.5 * w @ matrix @ w - linear @ w),
@@ -177,7 +189,12 @@ def solve_weights_qp(
 
 
 def solve_cs_weights_qp(
-    h_1: Tensor, a: Tensor, *, n_starts: int = 25, seed: int = 0
+    h_1: Tensor,
+    a: Tensor,
+    *,
+    n_starts: int = 25,
+    seed: int = 0,
+    starts: Sequence[np.ndarray] | None = None,
 ) -> Tensor:
     """Solve the Cauchy-Schwarz weight problem exactly, via the homogenised QP.
 
@@ -197,8 +214,13 @@ def solve_cs_weights_qp(
         The linear term ``H_2^T w`` of shape ``(L,)``, strictly positive entrywise.
     n_starts : int
         Number of extra Dirichlet-random restarts on top of the uniform start.
+        Ignored when ``starts`` is given.
     seed : int
         Seed for those restarts.
+    starts : Sequence[np.ndarray] | None
+        Explicit starting points, replacing the default uniform-plus-Dirichlet set.
+        They are rescaled onto the slice like any other start, so a caller may pass
+        simplex points directly. See :func:`solve_weights_qp`.
 
     Returns
     -------
@@ -221,12 +243,13 @@ def solve_cs_weights_qp(
         }
     ]
 
+    if starts is None:
+        rng = np.random.default_rng(seed)
+        starts = [np.full(n_weights, 1.0 / n_weights)] + [
+            rng.dirichlet(np.ones(n_weights)) for _ in range(n_starts)
+        ]
     # Scale every start onto the slice a^T w = 1 so SLSQP starts feasible.
-    rng = np.random.default_rng(seed)
-    raw_starts = [np.full(n_weights, 1.0 / n_weights)] + [
-        rng.dirichlet(np.ones(n_weights)) for _ in range(n_starts)
-    ]
-    starts = [start / (linear @ start) for start in raw_starts]
+    starts = [start / (linear @ start) for start in starts]
 
     best_w, _ = _multistart_slsqp(
         lambda w: float(w @ matrix @ w),
@@ -248,15 +271,18 @@ def optimal_weights(  # noqa: PLR0913
     covariances_r: Tensor,
     *,
     n_starts: int = 25,
+    starts: Sequence[np.ndarray] | None = None,
 ) -> Tensor:
     """ISE-optimal reduced weights for fixed reduced means and covariances.
 
     Builds ``H_1`` and ``b = H_2^T w`` from the two component sets and hands them to
-    :func:`solve_weights_qp`.
+    :func:`solve_weights_qp`, which documents ``starts``.
     """
     h_1 = gram(means_r, covariances_r)
     h_2 = gram(means, covariances, means_r, covariances_r)
-    return solve_weights_qp(h_1, h_2.transpose(0, 1) @ weights, n_starts=n_starts)
+    return solve_weights_qp(
+        h_1, h_2.transpose(0, 1) @ weights, n_starts=n_starts, starts=starts
+    )
 
 
 def optimal_weights_cs(  # noqa: PLR0913
@@ -267,6 +293,7 @@ def optimal_weights_cs(  # noqa: PLR0913
     covariances_r: Tensor,
     *,
     n_starts: int = 25,
+    starts: Sequence[np.ndarray] | None = None,
 ) -> Tensor:
     """Cauchy-Schwarz-optimal reduced weights for fixed reduced means and covariances.
 
@@ -275,4 +302,6 @@ def optimal_weights_cs(  # noqa: PLR0913
     """
     h_1 = gram(means_r, covariances_r)
     h_2 = gram(means, covariances, means_r, covariances_r)
-    return solve_cs_weights_qp(h_1, h_2.transpose(0, 1) @ weights, n_starts=n_starts)
+    return solve_cs_weights_qp(
+        h_1, h_2.transpose(0, 1) @ weights, n_starts=n_starts, starts=starts
+    )

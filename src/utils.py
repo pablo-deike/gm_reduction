@@ -29,8 +29,8 @@ _LOSS_FN_DISPLAY_NAMES: dict[str, str] = {
 }
 
 # Default y-axis labels for constraint violation plots.
-# Hard constraints store the sum of positive (violated) constraint values;
-# soft constraints store the raw penalty value.
+# Hard inequality constraints store the sum of positive (violated) values, hard
+# equality constraints the sum of absolute ones; soft constraints the raw penalty.
 _CONSTRAINT_YLABEL_DEFAULTS: dict[str, str] = {
     "sum_one": "Weight-sum deviation",
     "positive": "Positivity violation",
@@ -40,8 +40,12 @@ _CONSTRAINT_YLABEL_DEFAULTS: dict[str, str] = {
 
 # Mathematical formula (LaTeX) for the scalar violation that is actually
 # recorded per step, given separately for the hard and soft encodings:
-#   hard -> fn(...).clamp(min=0).sum()  (an L1 / relu magnitude)
-#   soft -> fn(...)                     (the squared L2 penalty)
+#   hard, inequality -> fn(...).clamp(min=0).sum()  (an L1 / relu magnitude)
+#   hard, equality   -> fn(...).abs().sum()         (an L1 magnitude)
+#   soft             -> fn(...)                     (the squared L2 penalty)
+# Both hard forms are the same L1 for the constraints below, which is why one
+# LaTeX string covers them: a two-sided inequality carries the negative direction
+# in its own entry, and an equality takes the absolute value instead.
 # These are shown in the plot titles so the figure documents exactly how the
 # violation is measured.
 _CONSTRAINT_VIOLATION_FORMULAS: dict[str, dict[str, str]] = {

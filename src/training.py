@@ -193,8 +193,17 @@ def _record_violations(
     violations: dict[str, list[float]],
 ) -> None:
     for name, spec in hard_specs.items():
+        values = spec.fn(reduced_gm, target_gm)
+        # An inequality is g(x) <= 0, so only the positive part is a violation and
+        # the clamp is a relu — the two-sided encodings put the other direction in
+        # their own entry, so the sum is still the full L1. An equality is
+        # h(x) == 0, violated in both directions and with no mirrored entry to
+        # restore the negative half, so clamping there would record an undershoot
+        # as zero. Same branch as the dual projection in ``run_training_unrolled``.
         violations[name].append(
-            spec.fn(reduced_gm, target_gm).clamp(min=0).sum().item()
+            values.clamp(min=0).sum().item()
+            if spec.constraint_type.name == INEQUALITY
+            else values.abs().sum().item()
         )
     for name, spec in soft_specs.items():
         violations[name].append(spec.fn(reduced_gm, target_gm).item())
