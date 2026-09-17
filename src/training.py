@@ -95,6 +95,10 @@ class TrainingHistory:
         none were requested). Each value has the same shape as an
         ``all_final_params`` entry. Used by the interactive demos in
         ``src.toy`` to visualise how the reduced density evolves.
+    best
+        The best iterate the run passed through — ``{step, divergence,
+        violation, feasible, params}`` — or empty unless
+        ``TrainingConfig.feasible_tolerance`` asked for it (:func:`_keep_best`).
     """
 
     divergence: list[float]
@@ -108,6 +112,7 @@ class TrainingHistory:
     all_final_params: list[dict] = field(default_factory=list)
     target_params: dict | None = None
     snapshots: dict[int, dict] = field(default_factory=dict)
+    best: dict = field(default_factory=dict)
 
 
 def set_trainable(
@@ -157,6 +162,76 @@ def _loss_stagnated(
         return False
     recent, earlier = history[-window:], history[-2 * window : -window]
     return all(math.isclose(x, y, rel_tol=rel_tol) for x, y in zip(recent, earlier))
+
+
+def _divergence_settled(
+    history: list[float], *, window: int, min_abs_change: float
+) -> bool:
+    """True once the mean divergence over the last ``window`` steps differs from the
+    ``window`` before it by less than ``min_abs_change``.
+
+    Comparing window means rather than pairs of steps (``_loss_stagnated``) keeps the
+    oscillation of a primal-dual run from resetting the test. Needs ``2 * window``
+    samples; a window of ``0`` never fires ("no early stop").
+    """
+    if window <= 0 or len(history) < 2 * window:
+        return False
+    recent = sum(history[-window:]) / window
+    earlier = sum(history[-2 * window : -window]) / window
+    return abs(earlier - recent) < min_abs_change
+
+
+def _should_stop(history: list[float], config: "TrainingConfig", rel_tol: float) -> bool:
+    """Early-stop test: ``min_abs_change`` opts into ``_divergence_settled``, else the
+    pairwise plateau test every experiment and search already uses."""
+    if config.min_abs_change is not None:
+        return _divergence_settled(
+            history,
+            window=config.stagnation_window,
+            min_abs_change=config.min_abs_change,
+        )
+    return _loss_stagnated(history, window=config.stagnation_window, rel_tol=rel_tol)
+
+
+def _keep_best(
+    best: dict,
+    config: "TrainingConfig",
+    gm: GaussianMixture,
+    divergence_history: list[float],
+    constraint_history: dict[str, list[float]],
+) -> None:
+    """Keep this step in ``best`` if it beats what is there: feasible (every hard
+    violation within ``config.feasible_tolerance``) first, then lowest divergence;
+    least-violating when nothing is ever feasible, with ``best["feasible"]`` saying so.
+
+    The violations oscillate on a plateau, so the step a run stops on is arbitrary and
+    is often worse and less feasible than one it already passed. No-op unless
+    ``feasible_tolerance`` is set. Called where the histories are recorded, so the
+    snapshot is the state they describe.
+    """
+    if config.feasible_tolerance is None or not divergence_history:
+        return
+    violation = max(
+        (constraint_history[n][-1] for n in config.hard_constraints), default=0.0
+    )
+    divergence = divergence_history[-1]
+    feasible = violation <= config.feasible_tolerance
+    if best:
+        if feasible != best["feasible"]:
+            better = feasible
+        elif feasible:
+            better = divergence < best["divergence"]
+        else:
+            better = violation < best["violation"]
+        if not better:
+            return
+    best.update(
+        step=len(divergence_history) - 1,
+        divergence=divergence,
+        violation=violation,
+        feasible=feasible,
+        params=extract_gm_params(gm),
+    )
 
 
 def _right_pad(series: list[float], length: int) -> None:
@@ -286,6 +361,10 @@ class TrainingConfig:
         Violation below which a constraint counts as satisfied and its \rho stops growing.
     stagnation_window
         Half-width of the early-stop window: training stops once the last ``stagnation_window`` recorded divergences each match the ``stagnation_window`` before them to ``rel_tol`` (see ``_loss_stagnated``). The check only engages after ``2 * stagnation_window`` steps, so a larger window both smooths the plateau test and guarantees more real iterations before any early stop. Pass it through ``experiments.yaml`` / ``src.run --stagnation-window`` for CLI sweeps or set it directly on the config in a notebook.
+    min_abs_change
+        Opt in to :func:`_divergence_settled`: stop once the divergence's window mean moves by less than this, absolutely. ``None`` keeps the pairwise plateau test, so existing experiments and searches are unaffected. Used by :mod:`src.refine`.
+    feasible_tolerance
+        Opt in to :func:`_keep_best`: track the best iterate the run passes through, counting a step feasible when every hard violation is within this. ``None`` records nothing. Used by :mod:`src.refine`.
     """
 
     hard_constraints: dict[str, HardConstraintSpec] = field(default_factory=dict)
@@ -301,6 +380,8 @@ class TrainingConfig:
     penalty_growth_factor: float = 1.0
     penalty_violation_tolerance: float = 1e-4
     stagnation_window: int = 3
+    min_abs_change: float | None = None
+    feasible_tolerance: float | None = None
 
 
 def run_training(
@@ -355,6 +436,7 @@ def run_training(
         lr=config.lr_primal,
     )
     divergence_history: list[float] = []
+    best: dict = {}
     normalized_history: list[float] = []
     mean_distance_history: list[float] = []
     cov_distance_history: list[float] = []
@@ -408,6 +490,9 @@ def run_training(
                     config.soft_constraints,
                     constraint_history,
                 )
+                _keep_best(
+                    best, config, reduced_gm, divergence_history, constraint_history
+                )
             roll_out = constrained_optimizer.roll(
                 compute_cmp_state_kwargs={
                     "inputs": reduced_gm,
@@ -423,9 +508,7 @@ def run_training(
                 _record_penalties(cmp, penalty_history)
             if penalty_updater is not None:
                 penalty_updater.step(roll_out.cmp_state.observed_constraints)
-            if _loss_stagnated(
-                divergence_history, window=config.stagnation_window, rel_tol=rel_tol
-            ):
+            if _should_stop(divergence_history, config, rel_tol):
                 break
     else:
         for step in range(config.n_steps):
@@ -456,12 +539,13 @@ def run_training(
                     config.soft_constraints,
                     constraint_history,
                 )
+                _keep_best(
+                    best, config, reduced_gm, divergence_history, constraint_history
+                )
             loss.backward()  # type: ignore[no-untyped-call]
             primal_optimizer.step()
             augmented_loss_history.append(loss.item())  # type: ignore[no-untyped-call]
-            if _loss_stagnated(
-                divergence_history, window=config.stagnation_window, rel_tol=rel_tol
-            ):
+            if _should_stop(divergence_history, config, rel_tol):
                 break
 
     steps_run = len(divergence_history)
@@ -491,6 +575,7 @@ def run_training(
         constraint_violations=constraint_history,
         penalty_coefficients=penalty_history,
         all_final_params=[extract_gm_params(reduced_gm)],
+        best=best,
         snapshots=snapshots,
     )
 
@@ -580,6 +665,7 @@ def run_training_unrolled(
     )
 
     divergence_history: list[float] = []
+    best: dict = {}
     normalized_history: list[float] = []
     mean_distance_history: list[float] = []
     cov_distance_history: list[float] = []
@@ -666,9 +752,10 @@ def run_training_unrolled(
                 config.soft_constraints,
                 constraint_history,
             )
-        if _loss_stagnated(
-            divergence_history, window=config.stagnation_window, rel_tol=rel_tol
-        ):
+            _keep_best(
+                best, config, prediction_gm, divergence_history, constraint_history
+            )
+        if _should_stop(divergence_history, config, rel_tol):
             break
 
     steps_run = len(divergence_history)
@@ -696,6 +783,7 @@ def run_training_unrolled(
         steps_run=steps_run,
         constraint_violations=constraint_history,
         all_final_params=[extract_gm_params(prediction_gm)],
+        best=best,
         snapshots=snapshots,
     )
 
@@ -771,6 +859,7 @@ def run_training_without_roll(
     )
 
     divergence_history: list[float] = []
+    best: dict = {}
     normalized_history: list[float] = []
     mean_distance_history: list[float] = []
     cov_distance_history: list[float] = []
@@ -858,6 +947,9 @@ def run_training_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
+            _keep_best(
+                best, config, reduced_gm, divergence_history, constraint_history
+            )
             # Record \rho *before* growing it, so the series shows the value that was
             # actually in force during this step.
             _record_penalties(cmp, penalty_history)
@@ -869,9 +961,7 @@ def run_training_without_roll(
         # flat divergence window is a reliable stop signal. The dual phase may still
         # be nudging the multipliers here — the break watches the divergence only,
         # as in ``run_training``.
-        if _loss_stagnated(
-            divergence_history, window=config.stagnation_window, rel_tol=rel_tol
-        ):
+        if _should_stop(divergence_history, config, rel_tol):
             break
 
     steps_run = len(divergence_history)
@@ -901,6 +991,7 @@ def run_training_without_roll(
         constraint_violations=constraint_history,
         penalty_coefficients=penalty_history,
         all_final_params=[extract_gm_params(reduced_gm)],
+        best=best,
         snapshots=snapshots,
     )
 
@@ -983,6 +1074,7 @@ def run_training_softmax_without_roll(
     )
 
     divergence_history: list[float] = []
+    best: dict = {}
     normalized_history: list[float] = []
     mean_distance_history: list[float] = []
     cov_distance_history: list[float] = []
@@ -1073,6 +1165,9 @@ def run_training_softmax_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
+            _keep_best(
+                best, config, reduced_gm, divergence_history, constraint_history
+            )
             # Record \rho *before* growing it, so the series shows the value that was
             # actually in force during this step.
             _record_penalties(cmp, penalty_history)
@@ -1084,9 +1179,7 @@ def run_training_softmax_without_roll(
         # flat divergence window is a reliable stop signal. The dual phase may still
         # be nudging the multipliers here — the break watches the divergence only,
         # as in ``run_training``.
-        if _loss_stagnated(
-            divergence_history, window=config.stagnation_window, rel_tol=rel_tol
-        ):
+        if _should_stop(divergence_history, config, rel_tol):
             break
 
     steps_run = len(divergence_history)
@@ -1119,5 +1212,6 @@ def run_training_softmax_without_roll(
         constraint_violations=constraint_history,
         penalty_coefficients=penalty_history,
         all_final_params=[extract_gm_params(reduced_gm)],
+        best=best,
         snapshots=snapshots,
     )

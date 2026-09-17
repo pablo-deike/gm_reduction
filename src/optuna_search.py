@@ -53,6 +53,7 @@ from src.search_core import (
     SearchSpec,
     build_axes,
     hard_names,
+    hard_violations,
     is_range,
     load_searches,
     resolve_params,
@@ -101,12 +102,13 @@ def _show(params: dict) -> str:
 
 
 def _constraints_of(row: dict, tolerance: float) -> list[float]:
-    """Hard-constraint violations of a finished trial, shifted so <= 0 means feasible."""
-    return [
-        c["values"][-1] - tolerance
-        for c in row["constraints"]
-        if c["kind"] == "hard" and c["values"]
-    ]
+    """Hard-constraint violations of a finished trial, shifted so <= 0 means feasible.
+
+    Optuna's ``constraints_func`` convention; the rule itself lives in
+    :func:`src.search_core.hard_violations` because ``src.refine`` applies the same one
+    to a finished search's Parquet.
+    """
+    return hard_violations(row, tolerance)
 
 
 def make_sampler(search: SearchSpec, base: ExperimentSpec, seed: int):

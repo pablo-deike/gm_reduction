@@ -35,6 +35,7 @@ uv run python -m src.run hard_moments --n-steps 3 --n-inits 1     # smoke run
 uv run python src/plot_training_results.py
 uv run python -m src.grid_search   lbfgs_moments_tuning --dry-run  # axes + trial count
 uv run python -m src.optuna_search penalty_schedule_optuna --n-trials 40
+uv run python -m src.refine        penalty_schedule_optuna   # warm-start the winner
 ```
 
 Both search drivers share `--list`/`--dry-run` and the `--n-steps`, `--n-inits`,
@@ -113,6 +114,12 @@ Not obvious from any single file, and they break quietly.
   `best_feasible`, never `study.best_trial`.
 - One study per `(dim, loss_fn)` — the divergences sit on different scales.
 - `stagnation_window: 0` means no early stop, keeping trial budgets comparable.
+- `src.refine` warm-starts the best feasible trial's stored `finals` and returns the
+  best iterate it passes through — feasible first, then lowest divergence
+  (`TrainingConfig.feasible_tolerance`) — because the violations sit on a plateau and
+  the last step is arbitrary. `--max-steps` caps it; `--min-change` stops it
+  (`TrainingConfig.min_abs_change`). Both opt-in; elsewhere the pairwise plateau test
+  still applies. A restart, not a longer run — `\lambda` returns to 0.
 
 **Convexity**
 

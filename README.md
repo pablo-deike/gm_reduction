@@ -150,6 +150,7 @@ uv run python src/plot_training_results.py --ignore-errors
 | `data/k{a}_to_k{b}/<method>/<stem>.parquet` | `src.run` | One row per `(dim, loss_fn)`: the per-step `divergence` and `augmented_loss` curves, per-constraint violations, and the final/target GM parameters. |
 | `data/grid_search/<stem>.parquet` | `src.grid_search` | One row per `(trial_id, dim, loss_fn)`: every hyperparameter (searched or not) plus that trial's curves and `final_divergence`. |
 | `data/optuna_search/<stem>.parquet` | `src.optuna_search` | Same schema plus `sampler`, `objective`, `feasible`, `trial_state`. |
+| `data/refine/<stem>.parquet` | `src.refine` | One row per refined `(dim, loss_fn)` cell: the search schema (curves trimmed to `steps_run`, not padded) plus provenance — `source_trial_id`, `source_init`, `selected_by`, `warm_start_divergence`, `resumed_rho`, and `best_step` / `converged` for which iterate was kept and whether the run settled. `finals` and `final_divergence` describe that best iterate, not the last step. |
 | `data/reduction_comparison/scores.parquet` | `src.run_reduction_comparison` | One row per `(config, method, init_seed)`: ISE, NISE, weight-simplex violation, and raw moments for classical vs. gradient methods. |
 | `data/convex_weights/k{a}_to_k{b}.parquet` | `src.run_convex_weights` | The exact solution of the weights-only (convex) problem — see below. |
 | `data/constraint_search_results.parquet` | `src.optimizer_training_constraint_search` | One row per `(combo, dim, loss_fn, step)` over all 16 hard/soft constraint combinations. |

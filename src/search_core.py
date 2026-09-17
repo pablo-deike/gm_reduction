@@ -62,6 +62,8 @@ __all__ = [
     "SPEC_AXES",
     "SearchSpec",
     "build_axes",
+    "hard_names",
+    "hard_violations",
     "is_range",
     "load_experiments",
     "load_searches",
@@ -192,6 +194,24 @@ def soft_names(base: ExperimentSpec) -> list[str]:
 
 def hard_names(base: ExperimentSpec) -> list[str]:
     return [n for n, e in base.constraints.items() if e["kind"] == "hard"]
+
+
+def hard_violations(row: dict, tolerance: float) -> list[float]:
+    """Final hard-constraint violations of a trial row, shifted so ``<= 0`` means feasible.
+
+    One entry per hard constraint that recorded anything, in row order. The shift is
+    Optuna's ``constraints_func`` convention, and the same list answers "is this trial
+    feasible" for a grid row, whose Parquet carries no ``feasible`` column at all.
+
+    Soft constraints are excluded on purpose: their penalty is already inside the
+    objective, so counting them again would reject trials that were never asked to
+    satisfy them exactly.
+    """
+    return [
+        c["values"][-1] - tolerance
+        for c in row["constraints"]
+        if c["kind"] == "hard" and c["values"]
+    ]
 
 
 def _never_grows(axis: list | dict) -> bool:
