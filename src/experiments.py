@@ -244,10 +244,17 @@ def _build_constraint(entry: dict, dim: int, k_reduced: int):
 
 def make_config_factory(
     spec: ExperimentSpec, k_reduced: int
-) -> Callable[[int], TrainingConfig]:
-    """Return a ``make_config(dim)`` closure for ``spec`` (as ``run_grid`` expects)."""
+) -> Callable[[int, str | None], TrainingConfig]:
+    """Return a ``make_config(dim, loss_fn)`` closure for ``spec`` (as ``run_grid`` expects).
 
-    def make_config(dim: int) -> TrainingConfig:
+    ``loss_fn`` is accepted and ignored: one ``spec`` is one configuration, the same for
+    every divergence. It is part of the signature because ``run_grid`` passes it, so that
+    a caller whose configuration *does* vary per cell -- ``src.refine``, where each
+    ``(dim, loss_fn)`` cell has its own winning trial -- can supply its own closure of the
+    same shape rather than needing a second sweep entry point.
+    """
+
+    def make_config(dim: int, loss_fn: str | None = None) -> TrainingConfig:  # noqa: ARG001
         hard: dict = {}
         soft: dict = {}
         for cname, entry in spec.constraints.items():

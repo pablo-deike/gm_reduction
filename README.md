@@ -152,27 +152,38 @@ uv run python src/plot_training_results.py --ignore-errors
 | `data/optuna_search/<stem>.parquet` | `src.optuna_search` | Same schema plus `sampler`, `objective`, `feasible`, `trial_state`. |
 | `data/refine/<stem>.parquet` | `src.refine` | One row per refined `(dim, loss_fn)` cell: the search schema (curves trimmed to `steps_run`, not padded) plus provenance — `source_trial_id`, `source_init`, `selected_by`, `warm_start_divergence`, `resumed_rho`, and `best_step` / `converged` for which iterate was kept and whether the run settled. `finals` and `final_divergence` describe that best iterate, not the last step. |
 | `data/reduction_comparison/scores.parquet` | `src.run_reduction_comparison` | One row per `(config, method, init_seed)`: ISE, NISE, weight-simplex violation, and raw moments for classical vs. gradient methods. |
-| `data/convex_weights/k{a}_to_k{b}.parquet` | `src.run_convex_weights` | The exact solution of the weights-only (convex) problem — see below. |
+| `data/convex_weights/[<target_gen>/][<init_gen>/]k{a}_to_k{b}.parquet` | `src.run_convex_weights` | The exact solution of the weights-only (convex) problem — see below. |
 | `data/constraint_search_results.parquet` | `src.optimizer_training_constraint_search` | One row per `(combo, dim, loss_fn, step)` over all 16 hard/soft constraint combinations. |
 
 ### `data/convex_weights/`
 
 Ground truth for the weights-only problem: means and covariances frozen, so the
 optimum is computable rather than approached. One row per `(dim, k_target, k_reduced,
-target_seed, init_seed, divergence)`. Beyond the key columns:
+target_seed, target_gen, init_gen, init_index, divergence)`. Beyond the key columns:
 
 | Column | What it is / why it's saved |
 | --- | --- |
 | `optimum` | The exact global minimum of that divergence for those frozen components. The reference value a gradient run is scored against. |
 | `weights` | The weight vector achieving it. |
+| `init_weights` | The initial mixture's weights — the components' weights *before* solving, and the point SLSQP started from. Convexity makes the start irrelevant to `optimum`; storing it is what makes the comparison against a gradient run launched from the same mixture an honest one. |
+| `initial_divergence` | What that start scored: the row's own step 0, directly comparable to a gradient run's `divergence[0]`. `initial_divergence >= optimum` always. |
 | `means`, `covariances` | The frozen components verbatim, so a comparison script can rebuild the *identical* problem without relying on the RNG reproducing the same init. |
 | `h1_cond`, `h1_eigmin` | Condition number and smallest eigenvalue of the Gram matrix `H₁` of the frozen components. Convexity makes the optimal **value** unique, but the optimal **weights** only when `H₁ ≻ 0`; near-duplicate components make `H₁` singular and the argmin a whole face. Filter on these before treating a weight mismatch as a defect. `h1_cond` is scale-free, `h1_eigmin` is not — use `h1_cond` across dimensions. |
-| `failed` | The configuration raised; the sweep continued. |
+| `failed` | The configuration raised; the sweep continued. The key columns and `init_weights` are still populated, so a failed row still says which problem it was. |
 
-The target of any row is reproducible via
-`make_demo_target(k_target=…, dim=…, spread=…, seed=target_seed)`. This script does
-**not** train — comparing against the gradient methods belongs in a separate
-script/notebook.
+By default the target is reproducible via
+`make_demo_target(k_target=…, dim=…, spread=…, seed=target_seed)` and the init via
+`GaussianMixture.random(k_reduced, dim, seed=init_seed)`. With `--target-gen NAME` /
+`--init-gen NAME` they come from those `generators.yaml` entries instead, seeded
+`[target_seed, dim]` and `[target_seed, dim, init_index]` — exactly as `run_grid` seeds
+a gradient run's target and inits, so a row and an experiment naming the same generators
+start from bit-identical mixtures. Those rows land under
+`data/convex_weights/<target_gen>/<init_gen>/` and carry a null `init_seed`, because the
+seed is the triple already on the row. `convex_weights_adam` and `convex_weights_lbfgs`
+in `experiments.yaml` name `demo_circle` / `init_spread` for exactly this reason.
+
+This script does **not** train — comparing against the gradient methods belongs in a
+separate script/notebook.
 
 ## Variables and other theoretical details
 The variables in the code and in the paper have different names. The following table maps the paper's notation to the code's variable names:

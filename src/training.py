@@ -99,6 +99,13 @@ class TrainingHistory:
         The best iterate the run passed through — ``{step, divergence,
         violation, feasible, params}`` — or empty unless
         ``TrainingConfig.feasible_tolerance`` asked for it (:func:`_keep_best`).
+    init_bests, init_histories
+        One ``best`` and one whole history per initialisation, set only by
+        ``average_histories`` and ordered like ``all_final_params``. Averaging
+        discards ``best`` and flattens the runs, yet a mean names no run that
+        happened; these keep the originals so a caller can pick the best *across*
+        initialisations (:func:`best_key`) and report a real mixture. In memory
+        only — nothing serialises them, so the Parquet schema is unaffected.
     """
 
     divergence: list[float]
@@ -113,6 +120,8 @@ class TrainingHistory:
     target_params: dict | None = None
     snapshots: dict[int, dict] = field(default_factory=dict)
     best: dict = field(default_factory=dict)
+    init_bests: list[dict] = field(default_factory=list)
+    init_histories: list["TrainingHistory"] = field(default_factory=list)
 
 
 def set_trainable(
@@ -181,7 +190,9 @@ def _divergence_settled(
     return abs(earlier - recent) < min_abs_change
 
 
-def _should_stop(history: list[float], config: "TrainingConfig", rel_tol: float) -> bool:
+def _should_stop(
+    history: list[float], config: "TrainingConfig", rel_tol: float
+) -> bool:
     """Early-stop test: ``min_abs_change`` opts into ``_divergence_settled``, else the
     pairwise plateau test every experiment and search already uses."""
     if config.min_abs_change is not None:
@@ -191,6 +202,20 @@ def _should_stop(history: list[float], config: "TrainingConfig", rel_tol: float)
             min_abs_change=config.min_abs_change,
         )
     return _loss_stagnated(history, window=config.stagnation_window, rel_tol=rel_tol)
+
+
+def best_key(best: dict) -> tuple[bool, float]:
+    """Sort key for "the better iterate"; smaller is better.
+
+    Feasible first, then lowest divergence among feasible ones, then least-violating
+    among those that never were. Shared so the rule is stated once: :func:`_keep_best`
+    applies it within a run, and ``src.refine`` applies it *across* the runs of a cell
+    to pick which initialisation's iterate the row reports.
+    """
+    return (
+        not best["feasible"],
+        best["divergence"] if best["feasible"] else best["violation"],
+    )
 
 
 def _keep_best(
@@ -216,15 +241,15 @@ def _keep_best(
     )
     divergence = divergence_history[-1]
     feasible = violation <= config.feasible_tolerance
-    if best:
-        if feasible != best["feasible"]:
-            better = feasible
-        elif feasible:
-            better = divergence < best["divergence"]
-        else:
-            better = violation < best["violation"]
-        if not better:
-            return
+    candidate = {
+        "divergence": divergence,
+        "violation": violation,
+        "feasible": feasible,
+    }
+    # `>=` keeps the earliest of equally good iterates, as the explicit comparison it
+    # replaces did: a tie is not an improvement.
+    if best and best_key(candidate) >= best_key(best):
+        return
     best.update(
         step=len(divergence_history) - 1,
         divergence=divergence,
@@ -947,9 +972,7 @@ def run_training_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
-            _keep_best(
-                best, config, reduced_gm, divergence_history, constraint_history
-            )
+            _keep_best(best, config, reduced_gm, divergence_history, constraint_history)
             # Record \rho *before* growing it, so the series shows the value that was
             # actually in force during this step.
             _record_penalties(cmp, penalty_history)
@@ -1165,9 +1188,7 @@ def run_training_softmax_without_roll(
                 config.soft_constraints,
                 constraint_history,
             )
-            _keep_best(
-                best, config, reduced_gm, divergence_history, constraint_history
-            )
+            _keep_best(best, config, reduced_gm, divergence_history, constraint_history)
             # Record \rho *before* growing it, so the series shows the value that was
             # actually in force during this step.
             _record_penalties(cmp, penalty_history)

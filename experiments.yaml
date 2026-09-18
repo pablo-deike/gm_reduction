@@ -295,6 +295,13 @@ lbfgs_softmax_weight_hard_moments_l2:
 # divergence, exactly as the full problem does -- the exact solution is a *reference*
 # these runs can be compared against afterwards, produced separately by
 # `python -m src.run_convex_weights`, not something the optimiser is aimed at.
+#
+# Both name an `init_gen` so that reference can actually be paired with them: without
+# one the inits come from the unseeded global torch stream and are not reproducible from
+# a seed at all, so there is nothing for `run_convex_weights --init-gen init_spread` to
+# line up with. No `target_gen` — these run at DEFAULT_DIMS, and `demo_circle` (what
+# `make_demo_target` uses for dim >= 2) has `axes: [0, 1]`, so it cannot build at dim 1.
+# Pairing the targets too would need a generator valid at every dim.
 
 convex_weights_adam:
   title: 'Convex Weights-Only Reduction (Adam) — Hard Sum-to-One and Weight Positivity'
@@ -305,6 +312,7 @@ convex_weights_adam:
   solver: adam
   augmented: true
   trainable: [weights]
+  init_gen: init_spread
   constraints:
     sum_one:  {type: sum_to_one,       kind: hard, equality: true}
     positive: {type: weights_positive, kind: hard}
@@ -318,6 +326,7 @@ convex_weights_lbfgs:
   solver: lbfgs
   augmented: true
   trainable: [weights]
+  init_gen: init_spread
   constraints:
     sum_one:  {type: sum_to_one,       kind: hard, equality: true}
     positive: {type: weights_positive, kind: hard}

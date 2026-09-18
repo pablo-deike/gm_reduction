@@ -114,12 +114,11 @@ Not obvious from any single file, and they break quietly.
   `best_feasible`, never `study.best_trial`.
 - One study per `(dim, loss_fn)` — the divergences sit on different scales.
 - `stagnation_window: 0` means no early stop, keeping trial budgets comparable.
-- `src.refine` warm-starts the best feasible trial's stored `finals` and returns the
-  best iterate it passes through — feasible first, then lowest divergence
-  (`TrainingConfig.feasible_tolerance`) — because the violations sit on a plateau and
-  the last step is arbitrary. `--max-steps` caps it; `--min-change` stops it
-  (`TrainingConfig.min_abs_change`). Both opt-in; elsewhere the pairwise plateau test
-  still applies. A restart, not a longer run — `\lambda` returns to 0.
+- `src.refine` re-runs the best trial from step 0, on the same target and inits (read
+  from the row, not the manifest), so its first `n_steps` reproduce the search exactly
+  and its curves are a whole history. It reports one iterate — `--final best` (default)
+  or `last`, in `final_from` — because violations plateau and the last step is
+  arbitrary. Changing `--min-change`/`--stagnation-window` forfeits the exact prefix.
 
 **Convexity**
 

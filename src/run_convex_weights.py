@@ -12,53 +12,57 @@ global optimum:
 
 This is the only ground truth available anywhere in the project. It is produced here
 and nowhere else: **this script does not train**. The fixed components are exactly the
-mixture ``GaussianMixture.random(k_reduced, dim, seed=init_seed)`` that a gradient run
-would start from and freeze, and every row carries those components verbatim, so a
-separate comparison script or notebook can pair an exact optimum with a gradient run
-on the identical initialisation without re-deriving anything.
+mixture a gradient run would start from and freeze -- ``GaussianMixture.random(k_reduced,
+dim, seed=target_seed * 1000 + init_index)``, or ``--init-gen NAME`` for a
+``generators.yaml`` shape seeded ``[target_seed, dim, init_index]`` exactly as
+``src.utils.run_grid`` seeds its inits (``--target-gen`` does the same for the target,
+with ``[target_seed, dim]``). That mixture is also the point the solver starts at, and
+the row records both the weights it started from (``init_weights``) and what they scored
+(``initial_divergence``), so an exact optimum and a gradient run are two answers reached
+from one shared starting point rather than two numbers that merely share a problem.
+Every row carries the components verbatim, so nothing downstream re-derives anything.
 
 This is **not** COWA. COWA (``src.reduction.cowa``) chooses the reduced components by
-repeated merging and then calls the same weight QP; here they come from the random
+repeated merging and then calls the same weight QP; here they come from the
 initialisation the gradient experiments use, so the two sides differ only in how ``w``
 is obtained.
 
 Output is one tidy long-format Parquet -- a row per (dim, k_target, k_reduced,
-target_seed, init_seed, divergence) -- at
-``data/convex_weights/k{k_target}_to_k{k_reduced}.parquet``. Data only, no figures.
-The target of any row is reproducible as
-``make_demo_target(k_target=.., dim=.., spread=.., seed=target_seed)``.
+target_seed, target_gen, init_gen, init_index, divergence) -- at
+``data/convex_weights/[<target_gen>/][<init_gen>/]k{k_target}_to_k{k_reduced}.parquet``,
+so no two sweeps overwrite each other. Data only, no figures.
 
 Usage::
 
     uv run python -m src.run_convex_weights                                  # full sweep
     uv run python -m src.run_convex_weights --dims 1 --n-targets 1 --n-inits 1   # smoke run
+    uv run python -m src.run_convex_weights --target-gen demo_circle --init-gen init_spread
 """
 
 import argparse
 from pathlib import Path
 
 from gmtorch import GaussianMixture
-from gmtorch.divergences import cs_divergence, l2_divergence
 import polars as pl
 import torch
 
-from src.experiments import DEFAULT_DIMS
-from src.reduction.params import mixture_params, to_mixture
+from src.experiments import DEFAULT_DIMS, GENERATORS, LOSS_FNS
+from src.generators import GeneratorSpec
 from src.reduction.ise import gram
-from src.reduction.weights import optimal_weights, optimal_weights_cs
+from src.reduction.params import mixture_params
+from src.reduction.weights import WEIGHT_SOLVERS, reweight
 from src.run import DEFAULT_K_REDUCED, DEFAULT_K_TARGET
 from src.toy import make_demo_target
 
 ROOT = Path(__file__).parent.parent
 OUT_DIR = ROOT / "data" / "convex_weights"
 
-#: The two divergences whose weights-only problem is exactly solvable. JR2 is not.
-#: The divergence callable is gmtorch's own -- the same one the training loops
-#: minimise -- so a later comparison compares like with like.
-DIVERGENCES = {
-    "l2": (l2_divergence, optimal_weights),
-    "cs": (cs_divergence, optimal_weights_cs),
-}
+#: gmtorch's own divergence callable for every name whose weights-only problem is
+#: exactly solvable -- the same callable the training loops minimise, so a later
+#: comparison compares like with like. Derived from ``WEIGHT_SOLVERS`` so the two cannot
+#: drift, and from ``LOSS_FNS`` so a name here means what it means in experiments.yaml.
+#: JR2 is absent because it has no exact solver, not because it is excluded here.
+DIVERGENCES = {name: LOSS_FNS[name] for name in WEIGHT_SOLVERS}
 
 
 def _conditioning(
@@ -78,26 +82,28 @@ def _conditioning(
     return cond, eigmin
 
 
-def solve_one(
-    divergence: str, target: GaussianMixture, reduced_gm: GaussianMixture
-) -> dict:
-    """Exact optimal weights for one (divergence, target, fixed-components) triple.
+def solve_one(divergence: str, target: GaussianMixture, init: GaussianMixture) -> dict:
+    """Exact optimal weights for one (divergence, target, init) triple.
 
-    Returns the optimum, the weights achieving it, the fixed components themselves and
-    the conditioning of ``H_1`` -- everything a comparison needs to rebuild this exact
-    problem and score a gradient run against it.
+    ``init`` fixes the components *and* the point SLSQP departs from, so the optimum is
+    reached from the same mixture a gradient run on this row would have started at.
+    Returns the optimum, the weights achieving it, the divergence at that start, the
+    fixed components themselves and the conditioning of ``H_1`` -- everything a
+    comparison needs to rebuild this exact problem and score a gradient run against it.
     """
-    loss_fn, solve = DIVERGENCES[divergence]
-    means = reduced_gm.means.detach()
-    covariances = reduced_gm.covariances.detach()
-
-    best_w = solve(*mixture_params(target), means, covariances)
-    optimum = float(loss_fn(to_mixture(best_w, means, covariances), target).detach())
+    loss_fn = DIVERGENCES[divergence]
+    reduced = reweight(target, init, divergence=divergence)
+    # `to_mixture` hands back trainable parameters; nothing here differentiates, and
+    # leaving the graph attached only warns on every `float()` and `tolist()` below.
+    weights, means, covariances = mixture_params(reduced)
     cond, eigmin = _conditioning(means, covariances)
 
     return {
-        "optimum": optimum,
-        "weights": best_w.tolist(),
+        "optimum": float(loss_fn(reduced, target).detach()),
+        # This row's own step 0: what `init` scores before its weights are solved for.
+        # A gradient run from `init` starts here, so a gap is a gap from a shared point.
+        "initial_divergence": float(loss_fn(init, target).detach()),
+        "weights": weights.tolist(),
         "means": means.tolist(),
         "covariances": covariances.tolist(),
         "h1_cond": cond,
@@ -115,20 +121,43 @@ def run_config(  # noqa: PLR0913
     n_inits: int,
     spread: float,
     base_seed: int,
+    target_gen: GeneratorSpec | None = None,
+    init_gen: GeneratorSpec | None = None,
 ) -> list[dict]:
-    """Solve every (target, init, divergence) for one (dim, k_target, k_reduced)."""
+    """Solve every (target, init, divergence) for one (dim, k_target, k_reduced).
+
+    Without ``init_gen`` the init is ``GaussianMixture.random(k_reduced, dim,
+    seed=target_seed * 1000 + init_index)`` -- the draw ``src.run_reduction_comparison``
+    pairs against, kept so rows already in ``data/`` stay comparable. With one, it is
+    ``init_gen.build(k=k_reduced, dim=dim, seed=[target_seed, dim, init_index])``, and
+    the target likewise ``target_gen.build(k=k_target, dim=dim, seed=[target_seed,
+    dim])``: ``src.utils.run_grid``'s schemes verbatim, so a row and a gradient
+    experiment naming the same generators start from the identical mixtures.
+    """
     rows = []
     for target_seed in range(base_seed, base_seed + n_targets):
         print(f"  dim={dim} k={k_target}->{k_reduced} target_seed={target_seed}")
-        target = make_demo_target(
-            k_target=k_target, dim=dim, spread=spread, seed=target_seed
+        target = (
+            make_demo_target(
+                k_target=k_target, dim=dim, spread=spread, seed=target_seed
+            )
+            if target_gen is None
+            else target_gen.build(k=k_target, dim=dim, seed=[target_seed, dim])
         )
 
         for init_index in range(n_inits):
-            # The very mixture a gradient run would start from and freeze; stored on
-            # the row so the pairing needs no assumption about gmtorch's RNG.
-            init_seed = target_seed * 1000 + init_index
-            reduced_gm = GaussianMixture.random(k_reduced, dim, seed=init_seed)
+            # The very mixture a gradient run would start from and freeze. Its weights
+            # are stored on the row and are also the point the solve starts at, so the
+            # pairing needs no assumption about anyone's RNG.
+            if init_gen is None:
+                init_seed = target_seed * 1000 + init_index
+                init = GaussianMixture.random(k_reduced, dim, seed=init_seed)
+            else:
+                # Reproducible from (init_gen, target_seed, dim, init_index) instead.
+                init_seed = None
+                init = init_gen.build(
+                    k=k_reduced, dim=dim, seed=[target_seed, dim, init_index]
+                )
 
             for divergence in divergences:
                 common = {
@@ -136,7 +165,13 @@ def run_config(  # noqa: PLR0913
                     "k_target": k_target,
                     "k_reduced": k_reduced,
                     "target_seed": target_seed,
+                    "target_gen": target_gen.name if target_gen is not None else None,
+                    "init_gen": init_gen.name if init_gen is not None else None,
+                    "init_index": init_index,
                     "init_seed": init_seed,
+                    # In `common`, not in `solve_one`, so a failed row still says where
+                    # it started -- which is what you want when diagnosing one.
+                    "init_weights": init.weights.detach().tolist(),
                     "spread": spread,
                     "divergence": divergence,
                 }
@@ -144,7 +179,7 @@ def run_config(  # noqa: PLR0913
                     rows.append(
                         {
                             **common,
-                            **solve_one(divergence, target, reduced_gm),
+                            **solve_one(divergence, target, init),
                             "failed": False,
                         }
                     )
@@ -202,7 +237,23 @@ def main(argv: list[str] | None = None) -> None:
         "--spread",
         type=float,
         default=4.0,
-        help="Target component spread, see make_demo_target (default: 4.0).",
+        help="Target component spread, see make_demo_target (default: 4.0). "
+        "Ignored when --target-gen is given; the generator carries its own radius.",
+    )
+    parser.add_argument(
+        "--target-gen",
+        choices=sorted(GENERATORS),
+        default=None,
+        help="generators.yaml entry for the target, seeded the way run_grid seeds a "
+        "generated target (default: make_demo_target).",
+    )
+    parser.add_argument(
+        "--init-gen",
+        choices=sorted(GENERATORS),
+        default=None,
+        help="generators.yaml entry for the fixed reduced components, seeded the way "
+        "run_grid seeds its inits (default: GaussianMixture.random). Note uniform_box "
+        "ignores its seed, so pair it with --n-inits 1 or every init repeats.",
     )
     parser.add_argument(
         "--base-seed",
@@ -213,14 +264,18 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     dims = args.dims if args.dims is not None else DEFAULT_DIMS
+    target_gen = GENERATORS[args.target_gen] if args.target_gen else None
+    init_gen = GENERATORS[args.init_gen] if args.init_gen else None
 
     # Named by the component reduction, matching the `k{a}_to_k{b}` idiom the runner
     # uses for its data/ and figures/ subtrees. A dims override gets a suffix so a
-    # partial sweep never overwrites the full one.
+    # partial sweep never overwrites the full one, and named generators add directory
+    # levels the way `src.run` puts a generated target under its own level. `Path(x) /
+    # ""` is `Path(x)`, so the default random-draw path is untouched.
     stem = f"k{args.k_target}_to_k{args.k_reduced}"
     if args.dims is not None:
         stem += f"_dims{'_'.join(map(str, args.dims))}"
-    out = OUT_DIR / f"{stem}.parquet"
+    out = OUT_DIR / (args.target_gen or "") / (args.init_gen or "") / f"{stem}.parquet"
 
     rows = []
     for dim in dims:
@@ -234,11 +289,23 @@ def main(argv: list[str] | None = None) -> None:
                 n_inits=args.n_inits,
                 spread=args.spread,
                 base_seed=args.base_seed,
+                target_gen=target_gen,
+                init_gen=init_gen,
             )
         )
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    pl.DataFrame(rows).write_parquet(out)
+    pl.DataFrame(
+        rows,
+        # Each is null for a whole sweep on one path or the other; without this polars
+        # infers dtype Null and a generated sweep's file will not concat with a random
+        # one's.
+        schema_overrides={
+            "init_seed": pl.Int64,
+            "init_gen": pl.String,
+            "target_gen": pl.String,
+        },
+    ).write_parquet(out)
     print(f"Saved {len(rows)} rows to {out}")
 
 

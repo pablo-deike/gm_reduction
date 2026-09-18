@@ -18,8 +18,7 @@ over ``w`` is the convex QP
 convex and the global optimum is well defined. This test runs the *actual*
 ``run_training`` (Cooper primal–dual, hard simplex constraints) used by the
 experiments declared in ``experiments.yaml`` (run via ``src.run``) and asserts it
-reaches that global optimum, which we compute independently with a multi-start
-SLSQP solver.
+reaches that global optimum, which we compute independently with an SLSQP solve.
 
 That solver used to live in this file. It is now ``src.reduction.weights``, because it
 is also Eq. (32)-(34) of the GM-reduction paper — the weight sub-solve of COWA and of

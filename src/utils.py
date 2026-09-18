@@ -108,7 +108,9 @@ def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
     loss, violations, penalty coefficients) are averaged element-wise, as is
     ``steps_run`` (rounded, so it stays an integer step count).
     ``all_final_params`` is collected as-is from every run so no information
-    is lost — callers get one param dict per initialisation.
+    is lost — callers get one param dict per initialisation, and ``init_bests``
+    likewise keeps each run's best iterate, since the mean of several iterates
+    names no mixture that was ever fitted.
     """
     names = list(runs[0].constraint_violations)
     penalty_names = list(runs[0].penalty_coefficients)
@@ -132,13 +134,15 @@ def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
             for name in penalty_names
         },
         all_final_params=[p for r in runs for p in r.all_final_params],
+        init_bests=[r.best for r in runs],
+        init_histories=list(runs),
     )
 
 
 def run_grid(
     dims: list[int],
     loss_fns: list[Callable],
-    make_config: Callable[[int], TrainingConfig],
+    make_config: Callable[[int, str], TrainingConfig],
     k_target: int = 5,
     k_reduced: int = 2,
     fn_run: Callable[..., TrainingHistory] = run_training,
@@ -153,8 +157,11 @@ def run_grid(
     Parameters
     ----------
     make_config
-        Called with the current ``dim`` and returns the ``TrainingConfig`` for that run.
-        Use this to set constraints that depend on dimensionality (e.g. ``first_moment_match_hard(dim)``).
+        Called with the current ``dim`` and loss-function name, and returns the
+        ``TrainingConfig`` for that cell. Use ``dim`` to set constraints that depend on
+        dimensionality (e.g. ``first_moment_match_hard(dim)``). The loss name is there
+        for the one caller whose configuration differs per cell -- ``src.refine``, where
+        each cell replays its own winning trial; ``make_config_factory`` ignores it.
     target_gen, init_gen
         Optional ``GeneratorSpec`` (see ``src.generators``) for the target GM and for
         the reduced-GM initialisations. ``None`` keeps the historical
@@ -196,7 +203,7 @@ def run_grid(
                     ),
                     target_gm,
                     loss_fn,
-                    make_config(dim),
+                    make_config(dim, loss_fn.__name__),
                 )
                 for i in range(n_inits)
             ]

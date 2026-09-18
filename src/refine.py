@@ -1,11 +1,38 @@
-r"""Continue training the best trial of a finished search.
+r"""Re-run the best trial of a finished search, to convergence.
 
 A search trial is deliberately short — ``search.yaml`` says so — so the winning
 configuration is reported and then thrown away half-trained. This driver reads a
-finished search's Parquet, picks the best trial per ``(dim, loss_fn)`` cell, rebuilds
-that trial's best fitted mixture and keeps optimising it with the *same*
-hyperparameters **until it converges**. Nothing is re-derived from a fresh random
-init: the search's compute is the starting point.
+finished search's Parquet, picks the best trial per ``(dim, loss_fn)`` cell, and runs
+that trial's *configuration* again **from step 0 until it converges**, on the identical
+target and the identical initialisations.
+
+Re-running rather than warm-starting
+------------------------------------
+
+Continuing a stored mixture would be cheaper, and it is what this module used to do.
+It produced a row whose curves covered only the continuation, so the history before the
+restart was simply absent and a refined row could not be plotted like a search row. The
+missing prefix could not be spliced back on either: ``run_grid`` averages the ``n_inits``
+initialisations away (:func:`src.utils.average_histories`) while a warm start continues
+*one* of them, so the two segments describe different populations.
+
+Re-running removes the problem instead of managing it. The history is one continuous run
+by construction, and three sources of error disappear with the restart: the Cooper
+multipliers ``\lambda`` no longer reset to 0 mid-history, ``\rho`` is no longer resumed
+approximately from a maximum over constraints, and ``SIGMA`` is no longer re-added to a
+Cholesky diagonal that already had it. The price is redoing the search's steps — tens of
+them against a ``--max-steps`` in the hundreds.
+
+It is reproducible because nothing in :mod:`src.training` consumes torch's RNG: given the
+same seed, ``run_grid`` rebuilds the same target and the same initialisations, whether
+they come from a named ``init_gen`` (seeded per ``(seed, dim, init)``) or from the
+unseeded — but still deterministic — torch stream. So the refined run's first
+``n_steps`` do not merely resemble the search's curve, they *are* it, value for value.
+:func:`check_target` asserts the half of that which can be checked cheaply.
+
+The one way to break it is to change when a run stops: ``--min-change`` and
+``--stagnation-window`` move the early-stop, and a run that stops at a different step
+diverges from there on.
 
 The result is the best iterate, not the last
 --------------------------------------------
@@ -13,20 +40,23 @@ The result is the best iterate, not the last
 The violations do not settle: measured on ``nonconvex_hard_moments_k50_optuna_lbfgs``
 they sat on a flat plateau for all 947 steps while the divergence halved, so the step
 a run stops on is arbitrary and was both worse and infeasible there. Every step is
-therefore scored — feasible first, then lowest divergence (:func:`src.training._keep_best`,
-via ``TrainingConfig.feasible_tolerance``) — and the best one is what the row carries
-in ``finals`` and ``final_divergence``, with ``best_step`` pointing into the curves.
+therefore scored — feasible first, then lowest divergence (:func:`src.training.best_key`,
+via ``TrainingConfig.feasible_tolerance``) — and ``--final best`` (the default) reports
+that step, with ``best_step`` pointing into the curves and ``best_init`` naming which
+initialisation it came from. ``--final last`` reports the last step of the best-scoring
+run instead; either way all four ``final_*`` columns describe *one* iterate, and
+``final_from`` records which convention was used.
+
+Because every initialisation is replayed, the row's curves are means over ``n_inits``
+runs, exactly as the search's were — so ``final_divergence`` (one run's value) does not
+sit on the plotted ``divergence`` curve (their mean). ``init_summary`` carries each
+initialisation's own starting and ending divergence and its best iterate, which is where
+the spread behind the average is legible.
 
 ``--max-steps`` is a cap; the run also stops once the divergence's window mean moves by
 less than ``--min-change`` (:func:`src.training._divergence_settled`). A search sets
 ``stagnation_window: 0`` to keep trial budgets comparable, which a refinement must not
 inherit, so it is not carried over; ``--stagnation-window 0`` restores it.
-
-The warm start is possible because a search row already carries the mixtures.
-:func:`src.search_core.rows_for_trial` writes ``target`` (one struct) and ``finals``
-(one struct per init) in exactly the schema :mod:`src.results_io` uses, so the
-checkpoint is on disk already and :func:`src.reduction.params.to_mixture` reads it
-back.
 
 Selection
 ---------
@@ -39,51 +69,10 @@ cell is feasible the lowest-divergence one is refined anyway and the row records
 ``selected_by="infeasible"`` — a refinement never quietly promotes an infeasible
 trial to a feasible one.
 
-Which initialisation
---------------------
-
-``final_divergence`` is the mean over inits (``src.utils.average_histories``
-averages every curve element-wise) while ``finals`` holds one mixture per init, so
-the row's score does not name a single mixture. Each stored final is re-scored
-against the stored target — one divergence evaluation each, nothing next to the
-``O(K^2)`` Gram builds one training step already does — and the best one is
-continued.
-
-``GaussianMixture`` validates sum-to-one at ``torch.isclose``'s default (~1e-5),
-stricter than every ``feasibility_tolerance`` in ``search.yaml``, so a result the
-search itself called feasible can still fail to reconstruct. Drift *within* the
-tolerance is absorbed by clamping and renormalising — the optimiser was only ever
-asked to satisfy the constraint to that tolerance — and the absorbed amount is
-recorded per row as ``warm_start_weight_drift`` / ``warm_start_weight_min``, so a
-repair is never invisible. Drift *beyond* it is not repaired and the cell is skipped
-with the reason: that is the genuinely off-simplex result ``KNOWN_ISSUES.md`` section
-3 is about, and renormalising it would turn a failure into a different mixture. A
-collapsed covariance is not repairable either way and skips the cell too.
-
-What a restart does not carry over
-----------------------------------
-
-A refined curve is **not** the tail of one long run. Three pieces of state are lost
-or only approximated, and none of them is recoverable from the Parquet:
-
-1. **The Cooper multipliers ``\lambda`` restart at 0.** They are initialised at zero
-   in every loop and recorded nowhere, so a dual variable that had climbed over the
-   search's budget starts again.
-2. **``\rho`` is resumed only approximately.** Unlike ``\lambda`` it is recorded —
-   the ``penalties`` column holds one series per constraint — but
-   ``TrainingConfig.penalty_coefficient`` is a single scalar shared by every
-   constraint while the schedule grows each one independently. ``--resume-rho``
-   (the default) therefore takes the *maximum* over each constraint's last recorded
-   ``\rho``; ``--no-resume-rho`` restores the trial's initial value instead.
-3. **``SIGMA = 1e-4`` is re-added to the Cholesky diagonal on entry** (see
-   :mod:`src.training`), so each warm start inflates the covariances a little. That
-   floor alone puts an exact initialisation at a ``second_moment`` violation of
-   ~2.3e-4, which is the tolerance a refined run's feasibility has to be read
-   against.
-
-``warm_start_divergence`` is recorded for this reason: it is the divergence of the
-continued mixture before a single step is taken, so it can be compared against the
-source trial's score to see how much the restart itself cost.
+An off-simplex stored result (``KNOWN_ISSUES.md`` section 3) no longer disqualifies a
+trial, which it did while the mixtures were being continued: what a replay needs from the
+winning trial is its hyperparameters, and those are always readable. :func:`rebuild` and
+:func:`simplex_drift` survive for :func:`check_target` and for notebook use.
 
 Usage::
 
@@ -91,11 +80,13 @@ Usage::
     uv run python -m src.refine penalty_schedule_optuna --dry-run
     uv run python -m src.refine penalty_schedule_optuna
     uv run python -m src.refine penalty_schedule_optuna --min-change 1e-6
+    uv run python -m src.refine penalty_schedule_optuna --final last
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 from dataclasses import replace
 from operator import itemgetter
 from pathlib import Path
@@ -120,7 +111,8 @@ from src.search_core import (
     soft_names,
     trial_spec,
 )
-from src.training import TrainingHistory, set_trainable
+from src.training import TrainingConfig, TrainingHistory, best_key
+from src.utils import run_grid
 
 DATA_DIR = ROOT / "data" / "refine"
 
@@ -183,7 +175,9 @@ def cells(rows: list[dict]) -> dict[tuple[int, str], list[dict]]:
 # ---------------------------------------------------------------------------
 
 
-def rank_trials(rows: list[dict], tolerance: float) -> tuple[list[tuple[dict, str]], float]:
+def rank_trials(
+    rows: list[dict], tolerance: float
+) -> tuple[list[tuple[dict, str]], float]:
     """Every scored row of one cell in preference order, plus the cell's best violation.
 
     Feasible rows first, each group sorted by ``final_divergence`` — so the head of the
@@ -290,33 +284,6 @@ def score(reduced, target, loss_fn) -> float:
         return float(loss_fn(reduced, target))
 
 
-def select_init(row: dict, loss_fn, tolerance: float) -> tuple[int, float]:
-    """Index and score of the best stored final in ``row``.
-
-    The row's ``final_divergence`` is averaged over inits, so each final is re-scored
-    to find which single mixture is actually worth continuing. Inits that cannot be
-    rebuilt at all are passed over; if none can, the caller skips the cell.
-    """
-    finals = row["finals"] or []
-    if not finals:
-        raise ValueError("trial recorded no final mixtures to continue from")
-    target = rebuild(row["target"], tolerance)
-    scores: dict[int, float] = {}
-    reasons: list[str] = []
-    for i, final in enumerate(finals):
-        try:
-            scores[i] = score(rebuild(final, tolerance), target, loss_fn)
-        except ValueError as exc:
-            reasons.append(f"init {i}: {exc}")
-    if not scores:
-        raise ValueError(
-            f"no stored final of trial {row['trial_id']} is a usable mixture; "
-            + reasons[0]
-        )
-    best = min(scores, key=lambda i: scores[i])
-    return best, scores[best]
-
-
 # ---------------------------------------------------------------------------
 # Rebuilding the trial's configuration
 # ---------------------------------------------------------------------------
@@ -330,17 +297,6 @@ def params_of(row: dict, base: ExperimentSpec) -> dict:
     return params
 
 
-def resumed_rho(row: dict) -> float | None:
-    r"""Largest last-recorded \rho over the trial's constraints, or ``None``.
-
-    ``TrainingConfig.penalty_coefficient`` is one scalar for every constraint while
-    the schedule grows each independently, so the maximum is the closest a restart
-    can get — see the module docstring.
-    """
-    lasts = [p["values"][-1] for p in (row.get("penalties") or []) if p["values"]]
-    return max(lasts) if lasts else None
-
-
 def refine_spec(
     row: dict,
     search: SearchSpec,
@@ -348,7 +304,6 @@ def refine_spec(
     *,
     max_steps: int,
     stagnation_window: int,
-    rho: float | None,
 ) -> tuple[SearchSpec, ExperimentSpec]:
     """The single-cell search and experiment spec a refinement run needs.
 
@@ -358,6 +313,9 @@ def refine_spec(
     divergence plateaus. ``trial_spec`` maps a window of 0 back to ``n_steps``, so
     passing ``stagnation_window=0`` here restores the fixed-budget behaviour and spends
     the whole cap.
+
+    ``n_inits`` is the search's own: the refinement replays every initialisation the
+    trial averaged over, so its curves are the mean of the same population.
     """
     cell = replace(
         search,
@@ -365,12 +323,13 @@ def refine_spec(
         loss_fns=[SHORT_LOSS[row["loss_fn"]]],
         n_steps=max_steps,
         stagnation_window=stagnation_window,
-        n_inits=1,
+        # From the row, not the manifest: a `--k-target` / `--n-inits` override at
+        # search time is part of what has to be replayed.
+        n_inits=row.get("n_inits") or search.n_inits,
+        k_target=row.get("k_target") or search.k_target,
+        k_reduced=row.get("k_reduced") or search.k_reduced,
     )
-    spec = trial_spec(base, cell, params_of(row, base))
-    if rho is not None:
-        spec = replace(spec, penalty_coefficient=rho)
-    return cell, spec
+    return cell, trial_spec(base, cell, params_of(row, base))
 
 
 # ---------------------------------------------------------------------------
@@ -387,37 +346,27 @@ def plan_cell(
     max_steps: int,
     stagnation_window: int,
     min_change: float,
-    resume_rho: bool,
+    final_from: str = "best",
 ) -> dict:
     """Everything a refinement needs, decided without training anything.
 
     Shared by ``--dry-run`` and the real run so the two can never disagree about which
-    trial and which init would be continued.
+    trial would be replayed.
     """
     ranked, worst = rank_trials(rows, tolerance)
-    loss_fn = LOSS_FNS[SHORT_LOSS[ranked[0][0]["loss_fn"]]]
+    row, selected_by = ranked[0]
+    loss_fn = LOSS_FNS[SHORT_LOSS[row["loss_fn"]]]
 
-    # Walk the ranking rather than taking only its head: the preferred trial may have
-    # ended off the simplex (KNOWN_ISSUES.md section 3) and so not be rebuildable at
-    # all, in which case the next-best trial is still worth continuing.
-    reasons: list[str] = []
-    for row, selected_by in ranked:
-        try:
-            init, warm_start = select_init(row, loss_fn, tolerance)
-            break
-        except ValueError as exc:
-            reasons.append(f"trial {row['trial_id']}: {exc}")
-    else:
-        raise ValueError("; ".join(reasons))
-
-    rho = resumed_rho(row) if resume_rho else None
+    # A refinement re-runs rather than continuing a stored mixture, so an off-simplex
+    # final (KNOWN_ISSUES.md section 3) no longer disqualifies a trial: what is replayed
+    # is its hyperparameters, and those are always readable. Hence the head of the
+    # ranking, with no walk down it.
     cell, spec = refine_spec(
         row,
         search,
         base,
         max_steps=max_steps,
         stagnation_window=stagnation_window,
-        rho=rho,
     )
     return {
         "row": row,
@@ -425,13 +374,10 @@ def plan_cell(
         "tolerance": tolerance,
         "min_change": min_change,
         "max_steps": max_steps,
+        "final_from": final_from,
         "selected_by": selected_by,
-        "passed_over": reasons,
         "worst_violation": 0.0 if selected_by == "feasible" else worst,
         "loss_fn": loss_fn,
-        "init": init,
-        "warm_start": warm_start,
-        "rho": rho,
         "cell": cell,
         "spec": spec,
     }
@@ -445,67 +391,150 @@ def describe_cell(dim: int, loss_name: str, plan: dict, n_trials: int) -> None:
         print(
             f"  no feasible trial (smallest max-violation: {plan['worst_violation']:.3g})"
         )
-    for reason in plan["passed_over"]:
-        print(f"  passed over {reason}")
     print(
         f"  trial {row['trial_id']} [{plan['selected_by']}]  "
         f"searched divergence={row['final_divergence']:.6g} (mean over "
         f"{row['n_inits']} inits)"
     )
-    drift, negative = simplex_drift(row["finals"][plan["init"]])
     print(
-        f"  continuing init {plan['init']} of {len(row['finals'])}, "
-        f"divergence={plan['warm_start']:.6g}"
+        f"  replaying its {row['n_inits']} initialisations from step 0, so the first "
+        f"{row['n_steps']} steps reproduce the search"
     )
-    print(
-        f"  rebuild absorbs weight drift sum-1 = {drift:+.3g}"
-        + (f", most negative = {negative:.3g}" if negative < 0 else "")
-    )
-    rho = plan["rho"]
     window = plan["spec"].stagnation_window
     budget = (
-        f"up to {plan['max_steps']} more steps, stopping once the divergence moves "
+        f"up to {plan['max_steps']} steps, stopping once the divergence moves "
         f"less than {plan['min_change']:g} over {window} steps"
         if window < plan["max_steps"]
-        else f"{plan['max_steps']} more steps, no early stop"
+        else f"{plan['max_steps']} steps, no early stop"
     )
-    print(
-        f"  {budget}, "
-        + (f"rho resumed at {rho:.6g}" if rho is not None else "rho at the trial value")
-    )
+    print(f"  {budget}")
+
+
+def check_target(history: TrainingHistory, row: dict, tolerance: float) -> None:
+    """Fail unless the regenerated target is the one the trial was scored against.
+
+    The whole design rests on the replay posing the *same* problem, and every way that
+    can quietly stop being true -- an edited ``generators.yaml``, a changed ``k_target``,
+    a rewritten ``base`` in ``experiments.yaml`` -- shows up here and nowhere else. The
+    check costs one tensor comparison against a target that has already been built.
+    """
+    rebuilt = rebuild(history.target_params, tolerance)
+    stored = rebuild(row["target"], tolerance)
+    if rebuilt.means.shape != stored.means.shape or not torch.allclose(
+        rebuilt.means, stored.means, atol=1e-6
+    ):
+        raise ValueError(
+            f"regenerated target differs from the one trial {row['trial_id']} was "
+            "scored against: the search's data generation has changed since it ran "
+            "(generators.yaml, k_target, or the base experiment), so a replay would "
+            "not reproduce it"
+        )
+
+
+def init_summary(history: TrainingHistory) -> list[dict]:
+    """Per-initialisation scalars, ordered like ``finals``.
+
+    The row's curves are means, and a mean names no run that happened. This keeps each
+    initialisation's own starting and ending divergence and its best iterate, which is
+    what makes a single refined row enough to see the spread behind its average.
+    """
+    return [
+        {
+            "init": i,
+            "initial_divergence": run.divergence[0] if run.divergence else None,
+            "final_divergence": run.divergence[-1] if run.divergence else None,
+            "steps_run": run.steps_run,
+            "best_step": best.get("step"),
+            "best_divergence": best.get("divergence"),
+            "best_violation": best.get("violation"),
+            "feasible": best.get("feasible"),
+        }
+        for i, (run, best) in enumerate(zip(history.init_histories, history.init_bests))
+    ]
+
+
+def headline(history: TrainingHistory, final_from: str) -> dict:
+    r"""The single iterate the row's ``final_*`` columns describe.
+
+    ``best`` is the best iterate any initialisation passed through, chosen across them
+    by :func:`~src.training.best_key` -- the same rule each run used internally. ``last``
+    is the last step of the best-scoring run instead, which is what the columns meant
+    before this was made explicit.
+
+    Whichever is chosen, all four ``final_*`` columns come from *this* step of *this*
+    run. They used to disagree: ``final_divergence`` was the best iterate while the three
+    moment columns fell out as last-step values.
+    """
+    bests, runs = history.init_bests, history.init_histories
+    if final_from == "best" and all(b for b in bests):
+        index = min(range(len(bests)), key=lambda i: best_key(bests[i]))
+        step = bests[index]["step"]
+    else:
+        # No `best` recorded (no feasible_tolerance) or `--final last`: rank the runs on
+        # where they actually stopped, and report that step.
+        index = min(
+            range(len(runs)),
+            key=lambda i: runs[i].divergence[-1] if runs[i].divergence else math.inf,
+        )
+        step = runs[index].steps_run - 1
+    run, best = runs[index], bests[index]
+    return {
+        "init": index,
+        "step": step,
+        "divergence": run.divergence[step],
+        "normalized_divergence": run.normalized_divergence[step]
+        if run.normalized_divergence
+        else None,
+        "mean_mahalanobis": run.mean_mahalanobis[step]
+        if run.mean_mahalanobis
+        else None,
+        "cov_riemannian": run.cov_riemannian[step] if run.cov_riemannian else None,
+        "violation": best.get("violation"),
+        "feasible": best.get("feasible"),
+    }
 
 
 def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
-    """Run one cell's continuation and return its rows."""
+    """Re-run one cell's winning trial from step 0 and return its rows."""
     row, spec, cell = plan["row"], plan["spec"], plan["cell"]
-    dim = row["dim"]
+    dim, tolerance = row["dim"], plan["tolerance"]
+    # The component counts the search *ran* with, which a `--k-target` override at
+    # search time makes differ from the manifest's. A replay must follow the run, not
+    # the manifest; `check_target` would catch the mismatch, but only after wasting it.
+    k_target = row.get("k_target") or search.k_target
+    k_reduced = row.get("k_reduced") or search.k_reduced
 
-    tolerance = plan["tolerance"]
-    final = row["finals"][plan["init"]]
-    target_gm = rebuild(row["target"], tolerance)
-    reduced_gm = set_trainable(rebuild(final, tolerance), spec.trainable)
-    drift, negative = simplex_drift(final)
+    # `run_grid`, not a direct `run_fn` call: its two jobs -- draw the target, sweep the
+    # initialisations -- are exactly what a replay needs done identically. Given the same
+    # seed it rebuilds both, so the first `n_steps` reproduce the search rather than
+    # merely resembling it. The relative-change convergence test is opted into on the
+    # config; every other caller leaves it None and keeps the pairwise plateau test.
+    def make_config(cfg_dim: int, loss_fn: str | None = None) -> TrainingConfig:  # noqa: ARG001
+        return replace(
+            make_config_factory(spec, k_reduced=k_reduced)(cfg_dim),
+            min_abs_change=plan["min_change"],
+            feasible_tolerance=tolerance,
+        )
 
-    # Not ``run_grid``: its two jobs are to draw the target and to sweep over inits,
-    # and a refinement must do neither. This is the direct call the reduction
-    # comparison and the toy module already use.
-    # The relative-change convergence test is opted into on the config; every other
-    # caller leaves it None and keeps the pairwise plateau test.
-    config = replace(
-        make_config_factory(spec, k_reduced=search.k_reduced)(dim),
-        min_abs_change=plan["min_change"],
-        feasible_tolerance=tolerance,
+    results = run_grid(
+        [dim],
+        [plan["loss_fn"]],
+        make_config,
+        k_target=k_target,
+        k_reduced=k_reduced,
+        fn_run=spec.run_fn,
+        n_inits=cell.n_inits,
+        target_gen=spec.target_generator,
+        init_gen=spec.init_generator,
+        trainable=spec.trainable,
     )
-    history: TrainingHistory = spec.run_fn(
-        reduced_gm, target_gm, plan["loss_fn"], config
-    )
-    history.target_params = row["target"]
+    history = results[(dim, row["loss_fn"])]
+    check_target(history, row, tolerance)
     converged = history.steps_run < spec.n_steps
     trim(history)
-    # The run's result is the best iterate it passed through, not the arbitrary point
-    # its oscillation happened to stop on.
-    best = history.best
-    history.all_final_params = [best["params"]]
+
+    best = headline(history, plan["final_from"])
+    summary = init_summary(history)
 
     rows = rows_for_trial(
         cell,
@@ -521,24 +550,26 @@ def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
             **r,
             "source": str(source),
             "source_trial_id": row["trial_id"],
-            "source_init": plan["init"],
             "source_final_divergence": row["final_divergence"],
-            "warm_start_divergence": plan["warm_start"],
+            "source_steps_run": row.get("steps_run"),
             "max_steps": plan["max_steps"],
             "stagnation_window": spec.stagnation_window,
             "min_change": plan["min_change"],
             # `steps_run` (already on the row) is what it actually spent; `converged`
             # says whether it stopped on the plateau or ran out of cap.
             "converged": converged,
-            # The returned mixture is `best`, so the headline numbers describe it.
-            "final_divergence": best["divergence"],
+            # All four describe one iterate: init `best_init` at `best_step`.
+            "final_from": plan["final_from"],
+            "best_init": best["init"],
             "best_step": best["step"],
+            "final_divergence": best["divergence"],
+            "final_normalized_divergence": best["normalized_divergence"],
+            "final_mean_mahalanobis": best["mean_mahalanobis"],
+            "final_cov_riemannian": best["cov_riemannian"],
             "best_violation": best["violation"],
             "feasible": best["feasible"],
+            "init_summary": summary,
             "selected_by": plan["selected_by"],
-            "resumed_rho": plan["rho"],
-            "warm_start_weight_drift": drift,
-            "warm_start_weight_min": negative,
         }
         for r in rows
     ]
@@ -558,7 +589,7 @@ def run_refine(  # noqa: PLR0913
     max_steps: int,
     stagnation_window: int,
     min_change: float,
-    resume_rho: bool,
+    final_from: str = "best",
     dims: list[int] | None = None,
     loss_fns: list[str] | None = None,
     dry_run: bool = False,
@@ -593,7 +624,7 @@ def run_refine(  # noqa: PLR0913
                 max_steps=max_steps,
                 stagnation_window=stagnation_window,
                 min_change=min_change,
-                resume_rho=resume_rho,
+                final_from=final_from,
             )
         except (ValueError, KeyError) as exc:
             print(f"\n--- cell: dim={dim} loss={loss_name} --- skipped: {exc}")
@@ -615,17 +646,19 @@ def run_refine(  # noqa: PLR0913
 
 
 def report_outcome(row: dict) -> None:
-    """One line on what the continuation did and which iterate it kept."""
+    """One line on what the re-run did and which iterate it kept."""
     stop = (
         f"settled after {row['steps_run']} steps"
         if row["converged"]
         else f"ran the full {row['max_steps']} steps"
     )
     kept = "feasible" if row["feasible"] else "least-violating (none feasible)"
+    violation = row["best_violation"]
     print(
-        f"  {stop}; kept the best {kept} iterate, step {row['best_step']}: "
-        f"divergence {row['warm_start_divergence']:.6g} -> {row['final_divergence']:.6g}, "
-        f"violation {row['best_violation']:.3g}"
+        f"  {stop}; kept the {row['final_from']} {kept} iterate of init "
+        f"{row['best_init']}, step {row['best_step']}: searched "
+        f"{row['source_final_divergence']:.6g} -> {row['final_divergence']:.6g}"
+        + (f", violation {violation:.3g}" if violation is not None else "")
     )
 
 
@@ -638,10 +671,14 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Continue training the best trial of a finished search."
     )
-    parser.add_argument("names", nargs="*", help="Search name(s) to refine (see --list).")
+    parser.add_argument(
+        "names", nargs="*", help="Search name(s) to refine (see --list)."
+    )
     parser.add_argument("--all", action="store_true", help="Refine every search.")
     parser.add_argument(
-        "--list", action="store_true", help="List searches and their sources, then exit."
+        "--list",
+        action="store_true",
+        help="List searches and their sources, then exit.",
     )
     parser.add_argument(
         "--dry-run",
@@ -686,9 +723,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Override the search's feasibility_tolerance.",
     )
     parser.add_argument(
-        "--no-resume-rho",
-        action="store_true",
-        help=r"Start \rho at the trial's initial value instead of its last recorded one.",
+        "--final",
+        choices=("best", "last"),
+        default="best",
+        help="Which step the final_* columns describe: the best iterate any "
+        "initialisation passed through (default), or the last step of the best-scoring "
+        "run. Recorded as `final_from`.",
     )
     parser.add_argument(
         "--dims", type=int, nargs="+", default=None, help="Refine only these dims."
@@ -696,7 +736,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--loss-fns", nargs="+", default=None, help="Refine only these loss functions."
     )
-    parser.add_argument("--out", type=Path, default=None, help="Override the output path.")
+    parser.add_argument(
+        "--out", type=Path, default=None, help="Override the output path."
+    )
     return parser
 
 
@@ -763,7 +805,7 @@ def main(argv: list[str] | None = None) -> None:
             max_steps=args.max_steps,
             stagnation_window=args.stagnation_window,
             min_change=args.min_change,
-            resume_rho=not args.no_resume_rho,
+            final_from=args.final,
             dims=args.dims,
             loss_fns=args.loss_fns,
             dry_run=args.dry_run,

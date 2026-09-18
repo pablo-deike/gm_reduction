@@ -27,6 +27,7 @@ from src.reduction.refine import ise_gradients, refine_ise
 from src.reduction.weights import (
     optimal_weights,
     optimal_weights_cs,
+    reweight,
     solve_cs_weights_qp,
     solve_weights_qp,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "optimal_weights",
     "optimal_weights_cs",
     "refine_ise",
+    "reweight",
     "runnalls_reduce",
     "solve_cs_weights_qp",
     "solve_weights_qp",

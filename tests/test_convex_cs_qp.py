@@ -107,6 +107,26 @@ def test_cs_qp_beats_uniform_weights(dim: int) -> None:
     assert d_cs(qp_w, h_1, b, c) <= d_cs(uniform, h_1, b, c) + OBJ_TOL
 
 
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_cs_qp_optimum_does_not_depend_on_its_start(dim: int) -> None:
+    """A start is rescaled onto the slice, not read as an answer -- vertices included.
+
+    The cs path has a step the l2 one does not: it divides the start by ``b^T w`` to
+    land on ``b^T w = 1``. A simplex vertex is the start that makes that divisor as
+    small as it can be, and the one that activates every ``(0, None)`` bound, so it is
+    the case with something to get wrong.
+    """
+    h_1, b, c, params = cs_terms(dim, seed=0)
+    starts = [None, np.eye(K_REDUCED)[0], np.array([0.7, 0.2, 0.1])]
+
+    values = [
+        d_cs(optimal_weights_cs(*params, start=start).double().numpy(), h_1, b, c)
+        for start in starts
+    ]
+
+    assert max(values) - min(values) < OBJ_TOL, f"start changed D_CS: {values}"
+
+
 @pytest.mark.parametrize("dim", [1, 2])
 def test_cs_objective_is_scale_invariant(dim: int) -> None:
     """The property the whole reduction rests on: D_CS is degree-0 homogeneous."""

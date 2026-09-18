@@ -214,6 +214,35 @@ def test_weight_qp_returns_a_valid_mixture(dim: int) -> None:
     _assert_valid_weights(solved, "weight QP")
 
 
+@pytest.mark.parametrize("dim", DIMS)
+def test_weight_qp_optimum_does_not_depend_on_its_start(dim: int) -> None:
+    """Convexity, as a test -- and the licence for the solver to run from one start.
+
+    Asserted on the objective, not the argmin: ``H_1`` is a Gram matrix of Gaussian
+    overlaps and can be near-singular, which makes the minimiser a whole face of the
+    simplex. The *value* is what convexity pins down, and it is what a start may not
+    move. A simplex vertex is included deliberately -- it is the start with every bound
+    active.
+    """
+    weights, means, covariances = _random_components(K_TARGET, dim, seed=dim + 30)
+    _, means_r, covariances_r = _random_components(K_REDUCED, dim, seed=dim + 31)
+    h_1 = gram(means_r, covariances_r)
+    linear = gram(means, covariances, means_r, covariances_r).transpose(0, 1) @ weights
+
+    def objective(w: torch.Tensor) -> float:
+        return float(0.5 * w @ h_1 @ w - linear @ w)
+
+    generator = torch.Generator().manual_seed(dim)
+    starts = [
+        None,  # uniform, the default
+        torch.eye(K_REDUCED, dtype=torch.float64)[0],
+        torch.rand(K_REDUCED, generator=generator, dtype=torch.float64) + 1e-3,
+    ]
+    values = [objective(solve_weights_qp(h_1, linear, start=s)) for s in starts]
+
+    assert max(values) - min(values) < 1e-9, f"start changed the optimum: {values}"
+
+
 def test_weight_qp_beats_the_sum_only_solution_that_goes_negative() -> None:
     """The ``w >= 0`` constraint is load-bearing, not decorative.
 
