@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import numpy as np
 import matplotlib.pyplot as plt
+import polars as pl
 import torch
 
 from gmtorch._gaussian_mixture import GaussianMixture
@@ -28,16 +29,12 @@ _LOSS_FN_DISPLAY_NAMES: dict[str, str] = {
     "tb2_divergence": "Total Bregman 2",
 }
 
-# Default y-axis labels for constraint violation plots.
-# Hard inequality constraints store the sum of positive (violated) values, hard
-# equality constraints the sum of absolute ones; soft constraints the raw penalty.
-_CONSTRAINT_YLABEL_DEFAULTS: dict[str, str] = {
-    "sum_one": "Weight-sum deviation",
-    "positive": "Positivity violation",
-    "first_moment": "First-moment mismatch",
-    "second_moment": "Second-moment mismatch",
+CONSTRAINT_LABELS = {
+    "sum_one": "Sum to one",
+    "positive": "Positive weights",
+    "first_moment": "First moment",
+    "second_moment": "Second moment",
 }
-
 # Mathematical formula (LaTeX) for the scalar violation that is actually
 # recorded per step, given separately for the hard and soft encodings:
 #   hard, inequality -> fn(...).clamp(min=0).sum()  (an L1 / relu magnitude)
@@ -354,7 +351,7 @@ def plot_all_constraints_grid(
     """
     sample_history = next(iter(results.values()))
     for name in sample_history.constraint_violations:
-        ylabel = (ylabels or {}).get(name) or _CONSTRAINT_YLABEL_DEFAULTS.get(
+        ylabel = (ylabels or {}).get(name) or CONSTRAINT_LABELS.get(
             name, name
         )
         plot_constraint_violation_grid(
@@ -367,3 +364,26 @@ def plot_all_constraints_grid(
             output_path=f"{output_prefix}_{name}.png",
             kind=(constraint_kinds or {}).get(name),
         )
+
+### Manual plotting helpers for the thesis figures, which are not part of the grid-based. Soporting polars dataframes.
+
+def plot_loss_history(curves: dict, name: str, title: str | None = None, constraint_labels: dict = CONSTRAINT_LABELS) -> None:
+    fig, axes = plt.subplots(2, 2, figsize=(12, 8))
+    axes = axes.flatten()
+    axes[0].plot(curves["divergence"])
+    axes[0].set(title=f"{name} divergence", xlabel="Step", ylabel="Divergence", yscale="log")
+    for constraint_entry in curves["constraints"]:
+        cname = constraint_entry["name"]
+        curve = constraint_entry["values"]
+        axes[1].plot(curve[1:], label=constraint_labels.get(cname, cname.replace("_", " ").capitalize()))
+    axes[1].set(title="Constraint violation", xlabel="Step", ylabel="Violation", yscale="log")
+    axes[1].legend()
+    axes[2].plot(curves["normalized_divergence"])
+    axes[2].set(title=f"Normalized {name} divergence", xlabel="Step", ylabel="Normalized divergence", yscale="log")
+
+    axes[3].plot(curves["mean_mahalanobis"], label="Mean (Mahalanobis)")
+    axes[3].plot(curves["cov_riemannian"], label="Covariance (Riemannian)")
+    axes[3].set(title="Moment distance", xlabel="Step", ylabel="Distance to target", yscale="log")
+    axes[3].legend()
+    fig.suptitle(title or name)
+    fig.tight_layout()
