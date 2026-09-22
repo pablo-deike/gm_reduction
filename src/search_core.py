@@ -488,6 +488,7 @@ def run_one_trial(
             n_inits=search.n_inits,
             target_gen=spec.target_generator,
             init_gen=spec.init_generator,
+            warm_start=spec.warm_start_spec,
             trainable=spec.trainable,
         )
     except Exception as exc:  # noqa: BLE001 - one bad trial must not stop the sweep

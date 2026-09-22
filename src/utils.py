@@ -10,6 +10,7 @@ import torch
 from gmtorch._gaussian_mixture import GaussianMixture
 from src import plot_style  # noqa: F401  (registers the thesis font on import)
 from src.generators import GeneratorSpec
+from src.reduction.params import mixture_params, to_mixture
 from src.training import (
     TrainingConfig,
     TrainingHistory,
@@ -17,6 +18,7 @@ from src.training import (
     run_training,
     set_trainable,
 )
+from src.warm_starts import WarmStartSpec
 
 # ---------------------------------------------------------------------------
 # Display-name registries
@@ -147,6 +149,7 @@ def run_grid(
     seed: int = 0,
     target_gen: GeneratorSpec | None = None,
     init_gen: GeneratorSpec | None = None,
+    warm_start: WarmStartSpec | None = None,
     trainable: list[str] | None = None,
 ) -> dict[tuple[int, str], TrainingHistory]:
     """Run training over every (dim, loss_fn) pair and average across random initialisations.
@@ -163,6 +166,16 @@ def run_grid(
         Optional ``GeneratorSpec`` (see ``src.generators``) for the target GM and for
         the reduced-GM initialisations. ``None`` keeps the historical
         ``GaussianMixture.random`` draw, so existing experiments are unaffected.
+    warm_start
+        Optional ``WarmStartSpec`` (see ``src.warm_starts``): reduce the *target*
+        with a classical method and train from that instead of the drawn
+        initialisation. The reduction is a pure function of the target, so it runs
+        once per ``dim`` -- before the loss loop, not per cell -- and every cell
+        starts from an identical mixture. That makes ``n_inits`` meaningless here,
+        so exactly one run is performed; ``n_inits`` is a random-start concept.
+        The drawn initialisation is still built and recorded as
+        ``all_cold_init_params`` so the cold and warm starting points can be
+        compared from the saved run, but it is never trained.
     trainable
         Which of ``weights`` / ``means`` / ``covariances`` the run may optimise;
         ``None`` means all three. ``["weights"]`` freezes the components and leaves
@@ -188,24 +201,48 @@ def run_grid(
             # touches torch's RNG, so seed it here to keep that guarantee.
             torch.manual_seed(seed)
         target_params = extract_gm_params(target_gm)
+        # Deterministic given the target, so the reduction is computed once here
+        # rather than per cell -- it is the same mixture every time, and for GMRC
+        # or COWA recomputing it would mean re-running an inner optimisation.
+        warm_params = (
+            None
+            if warm_start is None
+            else mixture_params(warm_start.build(target_gm, k_reduced))
+        )
+        n_runs = n_inits if warm_start is None else 1
         for loss_fn in loss_fns:
             print(f"  dim={dim}, loss={loss_fn.__name__}")
-            runs = [
-                fn_run(
-                    set_trainable(
-                        GaussianMixture.random(n_components=k_reduced, dim=dim)
-                        if init_gen is None
-                        else init_gen.build(k=k_reduced, dim=dim, seed=[seed, dim, i]),
-                        trainable,
-                    ),
-                    target_gm,
-                    loss_fn,
-                    make_config(dim, loss_fn.__name__),
+            runs: list[TrainingHistory] = []
+            init_params: list[dict] = []
+            cold_params: list[dict] = []
+            for i in range(n_runs):
+                cold_gm = (
+                    GaussianMixture.random(n_components=k_reduced, dim=dim)
+                    if init_gen is None
+                    else init_gen.build(k=k_reduced, dim=dim, seed=[seed, dim, i])
                 )
-                for i in range(n_inits)
-            ]
+                if warm_params is None:
+                    start_gm = cold_gm
+                else:
+                    # A fresh mixture per cell: the loops optimise in place, so a
+                    # shared object would carry the first loss's solution into the
+                    # next one.
+                    start_gm = to_mixture(*(t.clone() for t in warm_params))
+                    cold_params.append(extract_gm_params(cold_gm))
+                # Before `fn_run`, which mutates `start_gm` in place.
+                init_params.append(extract_gm_params(start_gm))
+                runs.append(
+                    fn_run(
+                        set_trainable(start_gm, trainable),
+                        target_gm,
+                        loss_fn,
+                        make_config(dim, loss_fn.__name__),
+                    )
+                )
             history = average_histories(runs)
             history.target_params = target_params
+            history.all_init_params = init_params
+            history.all_cold_init_params = cold_params
             results[(dim, loss_fn.__name__)] = history
     return results
 

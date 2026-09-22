@@ -73,6 +73,7 @@ def run_experiment(
         n_inits=n_inits,
         target_gen=spec.target_generator,
         init_gen=spec.init_generator,
+        warm_start=spec.warm_start_spec,
         trainable=spec.trainable,
     )
 
@@ -99,6 +100,7 @@ def run_experiment(
         constraint_kinds=constraint_kinds_from_config(make_config(run_dims[0])),
         target_gen=spec.target_gen,
         init_gen=spec.init_gen,
+        warm_start=spec.warm_start,
         trainable=spec.trainable,
     )
     print(f"Saved: {out_path}")

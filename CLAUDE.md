@@ -69,7 +69,7 @@ Filenames cover the rest; these are the ones that don't explain themselves.
 
 | Path | Role |
 | --- | --- |
-| `experiments.yaml` / `generators.yaml` / `search.yaml` | the three manifests |
+| `experiments.yaml` / `generators.yaml` / `search.yaml` / `warm_start.yaml` | the four manifests |
 | `dirs.json` | authoritative list of *method* subdirs |
 | `src/run.py` | experiment CLI; **sole source of `k_target` / `k_reduced`** |
 | `src/utils.py` | `run_grid` (sweep + average over inits), standard grid plots |
@@ -93,6 +93,9 @@ Not obvious from any single file, and they break quietly.
 - Loops early-stop on a divergence plateau, then right-pad histories back to
   `n_steps` so runs still stack. `steps_run` is captured *before* padding.
 - `run_training_unrolled` rejects the augmented formulation, so it has no ρ.
+- A `warm_start` reduces the *target* at run time and is never persisted. It
+  forces one initialisation (`n_inits` is a random-start concept), and `init_gen`
+  stays the cold draw — recorded at step 0, never trained.
 
 **`src/reduction/`**
 

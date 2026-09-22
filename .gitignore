@@ -76,6 +76,10 @@ dist/
 # Terraform
 .terraform/
 
+# Claude
+.claude/
+skills-lock.json
+
 # VS Code
 .vscode/
 

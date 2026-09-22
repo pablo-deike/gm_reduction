@@ -1,0 +1,40 @@
+# Warm-start manifest: reduced-GM initialisations derived from the target.
+#
+# Each top-level key is a warm-start name; an experiment names one under
+# `warm_start:` and `src/warm_starts.py` turns it into the GM training begins
+# from. Where `generators.yaml` builds a mixture from geometry, this builds one
+# from the target itself, by running a classical reduction on it.
+#
+# Fields:
+#   method: runnalls | gmrc | cowa   # the vocabulary, see src/warm_starts.py
+#   <anything else>                  # passed through as that method's kwargs
+#
+# A new *method* is a Python entry in `METHODS`; a new *preset* -- same method,
+# different knobs -- is a key here.
+#
+# The reduction is computed once per `dim`, before training, and is deterministic
+# given the target, so a warm-started run has exactly one initialisation and
+# `n_inits` does not apply (`run_grid` forces it to 1).
+
+# Runnalls merges unconditionally and every merge is moment-preserving, so the
+# output matches the target's overall mean and raw second moment exactly: this
+# warm start is already feasible at step 0 under the hard `first_moment` /
+# `second_moment` constraints.
+runnalls:
+  method: runnalls
+
+# Runnalls, then k-means reassignment, then ISE gradient refinement (Crouse et
+# al., FUSION 2011). The refinement stages do not preserve the global moments, so
+# unlike `runnalls` this one need not start feasible.
+gmrc:
+  method: gmrc
+  max_kmeans_iter: 100
+  max_outer: 20
+  lbfgs_steps: 20
+
+# Enhanced-West merges with the weights re-solved optimally after each step.
+# `gamma: .inf` admits every pair, so the reduction always reaches k_reduced.
+cowa:
+  method: cowa
+  epsilon: 0.0
+  gamma: .inf

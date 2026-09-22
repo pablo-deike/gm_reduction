@@ -43,6 +43,8 @@ Schema of one manifest entry::
       stagnation_window: 3          # optional, default 3; early-stop window (src.run --stagnation-window overrides)
       target_gen: demo_circle       # optional, a generators.yaml name; default: GaussianMixture.random
       init_gen: init_spread         # optional, likewise, for the reduced-GM initialisations
+      warm_start: runnalls          # optional, a warm_start.yaml name; replaces the init with a
+                                    #   reduction of the target and forces one initialisation
       trainable: [weights]          # optional, default: all of weights/means/covariances
       constraints:
         sum_one:      {type: sum_to_one,       kind: hard}
@@ -79,6 +81,7 @@ from gmtorch.optimizer import (
 )
 
 from src.generators import GeneratorSpec, load_generators
+from src.warm_starts import WarmStartSpec, load_warm_starts
 from src.training import (
     TRAINABLE_PARAMS,
     TrainingConfig,
@@ -113,6 +116,10 @@ SOLVERS: dict[str, Callable[..., TrainingHistory]] = {
 # The data-generation catalog (generators.yaml), so a manifest entry can name a
 # target/initialisation shape instead of the default random draw.
 GENERATORS: dict[str, GeneratorSpec] = load_generators()
+
+# The warm-start catalog (warm_start.yaml), so a manifest entry can start the
+# reduced GM at a classical reduction of the target instead of a fresh draw.
+WARM_STARTS: dict[str, WarmStartSpec] = load_warm_starts()
 
 # Hard constraint builders keyed by constraint `type`. They receive the current
 # `dim`, the reduced component count `k_reduced`, and the `equality` flag.
@@ -168,6 +175,11 @@ class ExperimentSpec:
     # ``GaussianMixture.random`` draw, which is why existing entries need no edit.
     target_gen: str | None = None
     init_gen: str | None = None
+    # Name in warm_start.yaml. ``None`` keeps the ``init_gen`` draw as the starting
+    # point; set, it reduces the *target* with that method and trains from the
+    # result instead. ``init_gen`` still names the cold draw, which is recorded at
+    # step 0 but never trained, so a run carries both starting points.
+    warm_start: str | None = None
     # Which reduced-GM parameters are optimised. ``None`` means all three, the
     # historical behaviour; ``[weights]`` freezes the means and covariances, which
     # is the convex weights-only problem.
@@ -189,6 +201,11 @@ class ExperimentSpec:
                 raise ValueError(
                     f"{self.name!r}: unknown {role} {name!r} (have {sorted(GENERATORS)})"
                 )
+        if self.warm_start is not None and self.warm_start not in WARM_STARTS:
+            raise ValueError(
+                f"{self.name!r}: unknown warm_start {self.warm_start!r} "
+                f"(have {sorted(WARM_STARTS)})"
+            )
         if self.trainable is not None:
             unknown = set(self.trainable) - set(TRAINABLE_PARAMS)
             if unknown:
@@ -214,6 +231,10 @@ class ExperimentSpec:
     @property
     def init_generator(self) -> GeneratorSpec | None:
         return GENERATORS[self.init_gen] if self.init_gen else None
+
+    @property
+    def warm_start_spec(self) -> WarmStartSpec | None:
+        return WARM_STARTS[self.warm_start] if self.warm_start else None
 
     @property
     def data_subdir(self) -> str:

@@ -526,6 +526,7 @@ def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
         n_inits=cell.n_inits,
         target_gen=spec.target_generator,
         init_gen=spec.init_generator,
+        warm_start=spec.warm_start_spec,
         trainable=spec.trainable,
     )
     history = results[(dim, row["loss_fn"])]

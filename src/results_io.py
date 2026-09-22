@@ -11,11 +11,18 @@ params live in list/struct cells, mirroring the old ``results`` dict:
         | augmented_loss:        list[f64]
         | constraints:           list[struct{name, kind, values: list[f64]}]  # per-constraint curve + kind
         | target:                struct{weights, means, covariances}   # GM being reduced
+        | inits:                 list[struct{weights, means, covariances}]  # step 0, as trained
+        | cold_inits:            list[struct{weights, means, covariances}]  # step 0, pre-warm-start
         | finals:                list[struct{weights, means, covariances}]  # one per init
 
 ``target_gen``/``init_gen`` name the ``generators.yaml`` entries the target and the
 reduced initialisations were drawn from, or are null for the historical
 ``GaussianMixture.random`` draw — so a saved run records how its data was made.
+``warm_start`` names the ``warm_start.yaml`` entry that produced the starting
+mixture, or is null. **When it is set, ``init_gen`` names the recorded cold
+baseline, not what trained**: ``inits`` is always the mixture training began from,
+and ``cold_inits`` holds the draw it replaced (empty when no warm start ran, and a
+single entry when one did, since a warm start is deterministic).
 ``trainable`` records which reduced-GM parameters the run optimised (null = all
 three), which is what separates a convex weights-only run from the full problem.
 All three read back as ``None`` for files written before they existed, and
@@ -53,6 +60,7 @@ def save_results(
     constraint_kinds: dict[str, str],
     target_gen: str | None = None,
     init_gen: str | None = None,
+    warm_start: str | None = None,
     trainable: list[str] | None = None,
 ) -> Path:
     """Write one row per ``(dim, loss_fn)`` to ``<stem>.parquet``. Returns the path."""
@@ -64,6 +72,7 @@ def save_results(
             "k_reduced": k_reduced,
             "target_gen": target_gen,
             "init_gen": init_gen,
+            "warm_start": warm_start,
             "trainable": trainable,
             "dim": dim,
             "loss_fn": loss_fn,
@@ -77,6 +86,8 @@ def save_results(
                 for name, values in h.constraint_violations.items()
             ],
             "target": h.target_params,
+            "inits": h.all_init_params,
+            "cold_inits": h.all_cold_init_params,
             "finals": h.all_final_params,
         }
         for (dim, loss_fn), h in results.items()
@@ -92,7 +103,7 @@ def load_results(path: Path) -> dict:
 
     Returns ``results`` (``(dim, loss_fn) -> TrainingHistory``) plus ``dims``,
     ``loss_fns`` (names, in original order), ``title``, ``k_target``, ``k_reduced``,
-    ``stem``, ``constraint_kinds`` and the ``target_gen``/``init_gen`` names —
+    ``stem``, ``constraint_kinds`` and the ``target_gen``/``init_gen``/``warm_start`` names —
     everything the plot and moment readers need. The generator names come back as
     ``None`` for files written before they were recorded.
     """
@@ -108,6 +119,8 @@ def load_results(path: Path) -> dict:
             augmented_loss=r["augmented_loss"],
             constraint_violations={c["name"]: c["values"] for c in r["constraints"]},
             all_final_params=r["finals"],
+            all_init_params=r.get("inits") or [],
+            all_cold_init_params=r.get("cold_inits") or [],
             target_params=r["target"],
         )
         for r in rows
@@ -123,6 +136,7 @@ def load_results(path: Path) -> dict:
         "stem": first["stem"],
         "target_gen": first.get("target_gen"),
         "init_gen": first.get("init_gen"),
+        "warm_start": first.get("warm_start"),
         "trainable": first.get("trainable"),
         "constraint_kinds": {c["name"]: c["kind"] for c in first["constraints"]},
     }

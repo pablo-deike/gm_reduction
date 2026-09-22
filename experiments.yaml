@@ -388,3 +388,34 @@ grid_quadrant_hard_moments:
     positive:      {type: weights_positive, kind: hard}
     first_moment:  {type: first_moment,     kind: hard}
     second_moment: {type: second_moment,    kind: hard}
+
+# --- warm starts (see warm_start.yaml) --------------------------------------
+# The reduced GM starts at the Runnalls reduction of the target instead of a
+# draw. `init_gen` still names the cold draw: it is built and recorded at step 0
+# as `cold_inits`, but never trained, so the run carries both starting points and
+# the gap between them is readable straight from the parquet.
+#
+# Runnalls merges unconditionally and every merge preserves the mixture's mean and
+# covariance, so the hard moment constraints already hold at step 0 -- the open
+# question is whether the gradient steps that follow can still descend, or whether
+# the merge answer is a local minimum of the divergence.
+#
+# The warm start is deterministic, so this runs one initialisation whatever
+# --n-inits says. `jr2` is left out for now; it is one word to add back.
+circle_runnalls_warm:
+  title: 'Circular Target from a Runnalls Warm Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_circle_runnalls_warm
+  n_steps: 100
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: lbfgs
+  target_gen: demo_circle
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}

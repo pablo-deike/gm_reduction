@@ -85,6 +85,16 @@ class TrainingHistory:
         "covariances"}`` with values as nested Python lists so the history
         serialises to Parquet as plain data.  One entry per run; concatenated
         across runs by ``average_histories``.
+    all_init_params
+        Step-0 reduced GM parameters -- the mixture training actually started
+        from -- one entry per initialisation, ordered like ``all_final_params``
+        and in the same format. Set by ``run_grid`` after aggregation.
+    all_cold_init_params
+        Step-0 parameters *before* a warm start replaced them, i.e. the draw
+        ``init_gen`` produced. Recorded but never trained, so the run carries both
+        starting points and the gap between them is readable without a rerun.
+        Empty unless the run used a warm start, in which case it has exactly one
+        entry (a warm start is deterministic, so ``n_inits`` does not apply).
     target_params
         Target GM parameters in the same format, set by ``run_grid``
         after aggregation so it is available alongside
@@ -117,6 +127,8 @@ class TrainingHistory:
     constraint_violations: dict[str, list[float]] = field(default_factory=dict)
     penalty_coefficients: dict[str, list[float]] = field(default_factory=dict)
     all_final_params: list[dict] = field(default_factory=list)
+    all_init_params: list[dict] = field(default_factory=list)
+    all_cold_init_params: list[dict] = field(default_factory=list)
     target_params: dict | None = None
     snapshots: dict[int, dict] = field(default_factory=dict)
     best: dict = field(default_factory=dict)
