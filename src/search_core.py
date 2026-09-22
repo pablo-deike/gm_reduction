@@ -49,49 +49,53 @@ Two properties both drivers rely on:
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from operator import itemgetter
 from pathlib import Path
 
 import yaml
 
-from src.experiments import ExperimentSpec, load_experiments, make_config_factory
-from src.run import DEFAULT_K_REDUCED, DEFAULT_K_TARGET
+from src.experiments import (
+    DEFAULT_K_REDUCED,
+    DEFAULT_K_TARGET,
+    SHORT_LOSS,
+    SPEC_AXES,
+    ExperimentSpec,
+    load_experiments,
+    make_config_factory,
+)
+from src.results_io import result_row
 from src.utils import constraint_kinds_from_config, run_grid
 
 __all__ = [
     "PENALTY_AXES",
     "SPEC_AXES",
     "SearchSpec",
+    "best_params_report",
     "build_axes",
     "hard_names",
     "hard_violations",
     "is_range",
     "load_experiments",
     "load_searches",
+    "rank_trials",
     "resolve_params",
     "rows_for_trial",
     "run_one_trial",
+    "score_rows",
     "searched_columns",
+    "select_trial",
     "soft_names",
     "trial_spec",
     "with_lambdas",
+    "write_best_params",
 ]
 
 ROOT = Path(__file__).parent.parent
 MANIFEST_PATH = ROOT / "search.yaml"
 
-# Hyperparameters that map straight onto an ``ExperimentSpec`` field of the same
-# name. ``lambda`` is handled separately because it lives inside the constraints.
-SPEC_AXES = (
-    "lr_primal",
-    "target_gen",
-    "init_gen",
-    "lr_dual",
-    "max_iter",
-    "history_size",
-    "penalty_coefficient",
-    "penalty_growth_factor",
-    "penalty_violation_tolerance",
-)
+# ``SPEC_AXES`` is re-exported from :mod:`src.experiments`, where it is defined: it
+# enumerates ``ExperimentSpec`` fields, and a result row records them whether or not a
+# search moved any of them.
 
 # Axes that only the augmented Lagrangian's quadratic penalty consumes: the initial
 # \rho and the two knobs of its growth schedule.
@@ -144,7 +148,9 @@ class SearchSpec:
     stagnation_window: int = 0
     k_target: int = DEFAULT_K_TARGET
     k_reduced: int = DEFAULT_K_REDUCED
-    # Optuna-only; the grid driver ignores all three.
+    # Sampler and budget are Optuna-only; the grid driver ignores both. The
+    # tolerance is not -- both drivers score their rows with it (`score_rows`) and
+    # write the best per cell with it, so "feasible" means the same in either file.
     sampler: str = "tpe"
     n_trials: int = 40
     feasibility_tolerance: float = 1e-4
@@ -308,10 +314,11 @@ def resolve_params(base: ExperimentSpec, trial: dict) -> dict:
     Every knob is present whether or not it was searched, so the output columns are
     the same for every search and record the complete configuration. A flat
     ``lambda`` in ``trial`` fans out to every soft constraint.
+
+    The untouched case is ``base.hyperparams``, which is what ``src.run`` writes for
+    an experiment: a run is a search of one trial with nothing applied.
     """
-    params = {axis: getattr(base, axis) for axis in SPEC_AXES}
-    for cname in soft_names(base):
-        params[f"lambda_{cname}"] = float(base.constraints[cname].get("lambda", 1.0))
+    params = base.hyperparams
     for key, value in trial.items():
         if key == "lambda":
             for cname in soft_names(base):
@@ -369,49 +376,41 @@ def rows_for_trial(  # noqa: PLR0913
 ) -> list[dict]:
     """One row per ``(dim, loss_fn)``; empty curves when the trial failed.
 
-    ``target``/``finals`` carry the actual GM parameters — same shape as
-    ``results_io.save_results`` writes for a regular run (``target``: one struct;
-    ``finals``: one struct per init) — so a trial's reduced mixtures are recoverable
-    with ``src.reduction.params.to_mixture`` exactly as for a `src.run` output, not
-    just its divergence curve.
+    The row itself is built by :py:func:`src.results_io.result_row`, the same
+    function ``src.run`` writes an experiment with -- a trial *is* a run, plus the
+    identity of the search that chose its parameters. So a search Parquet carries
+    everything a run's does (``target``, ``inits``, ``cold_inits``, ``finals``, the
+    warm start) and the file stacks with it.
     """
-    common = {
-        "search": search.name,
-        "base": search.base,
+    identity = {
         "stem": search.stem,
         "title": search.title or spec.title,
+        "search": search.name,
+        "base": search.base,
         "k_target": search.k_target,
         "k_reduced": search.k_reduced,
         "trainable": spec.trainable,
+        "warm_start": spec.warm_start,
         "n_steps": spec.n_steps,
         "n_inits": search.n_inits,
+    }
+    common = {
+        "identity": identity,
+        "params": params,
         "trial_id": trial_id,
-        **params,
         "searched": searched,
         "failed": error is not None,
         "error": error,
     }
     if results is None:
         return [
-            {
+            result_row(
                 **common,
-                "dim": dim,
-                "loss_fn": loss_fn.__name__,
-                "divergence": [],
-                "normalized_divergence": [],
-                "mean_mahalanobis": [],
-                "cov_riemannian": [],
-                "augmented_loss": [],
-                "constraints": [],
-                "penalties": [],
-                "steps_run": None,
-                "final_divergence": None,
-                "final_normalized_divergence": None,
-                "final_mean_mahalanobis": None,
-                "final_cov_riemannian": None,
-                "target": None,
-                "finals": [],
-            }
+                dim=dim,
+                loss_fn=loss_fn.__name__,
+                history=None,
+                trial_state="FAIL",
+            )
             for dim in spec.dims
             for loss_fn in spec.loss_callables
         ]
@@ -420,39 +419,13 @@ def rows_for_trial(  # noqa: PLR0913
         make_config_factory(spec, k_reduced=search.k_reduced)(spec.dims[0])
     )
     return [
-        {
+        result_row(
             **common,
-            "dim": dim,
-            "loss_fn": loss_fn,
-            "divergence": history.divergence,
-            "normalized_divergence": history.normalized_divergence,
-            "mean_mahalanobis": history.mean_mahalanobis,
-            "cov_riemannian": history.cov_riemannian,
-            "augmented_loss": history.augmented_loss,
-            "constraints": [
-                {"name": name, "kind": kinds.get(name), "values": values}
-                for name, values in history.constraint_violations.items()
-            ],
-            "penalties": [
-                {"name": name, "values": values}
-                for name, values in history.penalty_coefficients.items()
-            ],
-            "steps_run": history.steps_run,
-            "final_divergence": history.divergence[-1] if history.divergence else None,
-            "final_normalized_divergence": (
-                history.normalized_divergence[-1]
-                if history.normalized_divergence
-                else None
-            ),
-            "final_mean_mahalanobis": (
-                history.mean_mahalanobis[-1] if history.mean_mahalanobis else None
-            ),
-            "final_cov_riemannian": (
-                history.cov_riemannian[-1] if history.cov_riemannian else None
-            ),
-            "target": history.target_params,
-            "finals": history.all_final_params,
-        }
+            dim=dim,
+            loss_fn=loss_fn,
+            history=history,
+            constraint_kinds=kinds,
+        )
         for (dim, loss_fn), history in results.items()
     ]
 
@@ -495,3 +468,174 @@ def run_one_trial(
         error = f"{type(exc).__name__}: {exc}"
         print(f"          FAILED: {error}")
     return rows_for_trial(search, spec, trial_id, params, searched, results, error)
+
+
+# ---------------------------------------------------------------------------
+# Scoring and selection
+# ---------------------------------------------------------------------------
+
+
+def score_rows(rows: list[dict], tolerance: float, **extra) -> list[dict]:
+    """Fill the scored block of finished trial rows, in place; returns ``rows``.
+
+    ``objective`` is the final divergence -- the quantity the training loops exist to
+    minimise, whatever the base experiment freezes -- and ``feasible`` applies
+    :py:func:`hard_violations` at ``tolerance``. Both drivers call this, so a grid
+    Parquet carries feasibility as data instead of making every reader recompute it,
+    and the two files answer "which trial won" the same way.
+
+    ``extra`` sets further scored columns for every row (``sampler``, ``n_trials``);
+    an unknown key raises, as it does in :py:func:`src.results_io.result_row`.
+    """
+    for row in rows:
+        unknown = sorted(set(extra) - set(row))
+        if unknown:
+            raise KeyError(f"score_rows: unknown column(s) {unknown}")
+        scored = not row["failed"] and row.get("final_divergence") is not None
+        row["objective"] = row["final_divergence"] if scored else None
+        row["feasible"] = (
+            all(v <= 0 for v in hard_violations(row, tolerance)) if scored else False
+        )
+        row["trial_state"] = "COMPLETE" if scored else "FAIL"
+        row.update(extra)
+    return rows
+
+
+def rank_trials(
+    rows: list[dict], tolerance: float
+) -> tuple[list[tuple[dict, str]], float]:
+    """Every scored row of one cell in preference order, plus the cell's best violation.
+
+    Feasible rows first, each group sorted by ``final_divergence`` -- so the head of the
+    list is the trial to prefer and the tail is what to fall back on when a preferred
+    trial turns out not to be usable. Each row is paired with ``"feasible"`` or
+    ``"infeasible"`` so the choice is recorded rather than assumed.
+
+    The second return value is the cell's smallest max-violation, worth reporting when
+    nothing is feasible so the caller can say how far off the whole cell was.
+
+    This is the one selection rule: :mod:`src.refine` replays the head of the list, and
+    :py:func:`best_params_report` writes it to YAML, so the refinement and the reported
+    best are the same trial by construction.
+    """
+    scored = [r for r in rows if r.get("final_divergence") is not None]
+    if not scored:
+        raise ValueError("no trial in this cell recorded a final divergence")
+
+    feasible, infeasible = [], []
+    for row in scored:
+        bucket = (
+            feasible
+            if all(v <= 0 for v in hard_violations(row, tolerance))
+            else infeasible
+        )
+        bucket.append(row)
+
+    by_divergence = itemgetter("final_divergence")
+    worst = min(
+        max(hard_violations(r, tolerance), default=0.0) + tolerance for r in scored
+    )
+    return (
+        [(r, "feasible") for r in sorted(feasible, key=by_divergence)]
+        + [(r, "infeasible") for r in sorted(infeasible, key=by_divergence)],
+        worst,
+    )
+
+
+def select_trial(rows: list[dict], tolerance: float) -> tuple[dict, str, float]:
+    """The single best row of one cell: feasible first, then lowest ``final_divergence``."""
+    ranked, worst = rank_trials(rows, tolerance)
+    row, selected_by = ranked[0]
+    return row, selected_by, (0.0 if selected_by == "feasible" else worst)
+
+
+# ---------------------------------------------------------------------------
+# The best-parameters sidecar
+# ---------------------------------------------------------------------------
+
+_BEST_HEADER = """\
+# Best trial per (dim, loss_fn) of a finished search -- written by the search driver
+# next to its Parquet, so a tuned configuration survives in a file rather than in
+# terminal scrollback.
+#
+# Selection is feasible first, then lowest final_divergence
+# (src.search_core.rank_trials); `src.refine` replays the same trial, so this file
+# and a refinement never disagree about which one won. A cell where nothing scored
+# is omitted, and `selected_by: infeasible` means no trial met the tolerance -- a
+# search never quietly promotes an infeasible trial.
+#
+# Keys under `params` are ExperimentSpec field names, so the block pastes straight
+# into an experiments.yaml entry; the exception is `lambda_<name>`, which belongs in
+# that entry's `constraints` as the named constraint's `lambda`.
+"""
+
+
+def _plain(value):
+    """Python scalar for YAML, so a numpy float from an averaged curve serialises."""
+    return value.item() if hasattr(value, "item") else value
+
+
+def best_params_report(
+    rows: list[dict],
+    *,
+    search: SearchSpec,
+    source: Path,
+    tolerance: float,
+    driver: str,
+    **extra,
+) -> dict:
+    """Provenance header plus the winning trial of each ``(dim, loss_fn)`` cell.
+
+    Cells are keyed ``dim<d>_<loss>`` with the short loss name, matching how the
+    manifests spell it. A cell in which no trial scored is left out; if that is every
+    cell, ``cells`` is empty and the caller does not write the file.
+    """
+    grouped: dict[tuple[int, str], list[dict]] = {}
+    for row in rows:
+        grouped.setdefault((row["dim"], row["loss_fn"]), []).append(row)
+
+    cells: dict[str, dict] = {}
+    for (dim, loss_name), cell_rows in sorted(grouped.items()):
+        try:
+            row, selected_by, worst = select_trial(cell_rows, tolerance)
+        except ValueError:
+            continue  # every trial in this cell crashed; the Parquet still records it
+        short = SHORT_LOSS.get(loss_name, loss_name)
+        cells[f"dim{dim}_{short}"] = {
+            "dim": dim,
+            "loss_fn": short,
+            "trial_id": row["trial_id"],
+            "selected_by": selected_by,
+            "final_divergence": _plain(row["final_divergence"]),
+            "max_violation": _plain(
+                max(hard_violations(row, tolerance), default=-tolerance) + tolerance
+            ),
+            "steps_run": _plain(row.get("steps_run")),
+            "params": {
+                key: _plain(value)
+                for key, value in row.items()
+                if key in SPEC_AXES or key.startswith("lambda_")
+            },
+        }
+
+    return {
+        "search": search.name,
+        "base": search.base,
+        "driver": driver,
+        "source": str(source),
+        "k_target": search.k_target,
+        "k_reduced": search.k_reduced,
+        "n_steps": search.n_steps,
+        "n_inits": search.n_inits,
+        "feasibility_tolerance": tolerance,
+        **extra,
+        "cells": cells,
+    }
+
+
+def write_best_params(path: Path, report: dict) -> Path:
+    """Write ``report`` as commented YAML. Returns the path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = yaml.safe_dump(report, sort_keys=False, default_flow_style=False)
+    path.write_text(_BEST_HEADER + body)
+    return path

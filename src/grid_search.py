@@ -10,9 +10,14 @@ only the product expansion and its CLI. An axis declared as a ``{low, high}`` ra
 rejected here — a continuous range has no finite product, so those searches are
 Optuna-only.
 
-This module produces data only — no figures. Ranking is deliberately left to the
-reader; the Parquet holds the curves and the trial parameters, nothing derived. (The
-Optuna driver does score trials, because a sampler cannot work without an objective.)
+This module produces data only — no figures. Which trial to *use* is still left to
+the reader: the Parquet holds every trial's curves and parameters, and `feasible` /
+`objective` are recorded as data rather than as a ranking, so nothing is discarded.
+The one summary written is ``<stem>.best.yaml``, the winning configuration per
+``(dim, loss_fn)`` under the same rule :mod:`src.refine` replays
+(:func:`src.search_core.rank_trials`) — a pointer into the Parquet, not a substitute
+for it. (The Optuna driver additionally *steers* on that objective, because a sampler
+cannot work without one.)
 
 Usage::
 
@@ -35,12 +40,15 @@ from src.experiments import ExperimentSpec, load_experiments
 from src.search_core import (
     ROOT,
     SearchSpec,
+    best_params_report,
     build_axes,
     is_range,
     load_searches,
     resolve_params,
     run_one_trial,
+    score_rows,
     searched_columns,
+    write_best_params,
 )
 
 DATA_DIR = ROOT / "data" / "grid_search"
@@ -228,6 +236,7 @@ def main(argv: list[str] | None = None) -> None:
             continue
 
         rows = run_search(search, base, max_trials=args.max_trials, seed=args.seed)
+        score_rows(rows, search.feasibility_tolerance)
         out = args.out or DATA_DIR / f"{search.stem}.parquet"
         out.parent.mkdir(parents=True, exist_ok=True)
         # `error` is all-null when nothing failed; cast so every search file has the
@@ -241,6 +250,19 @@ def main(argv: list[str] | None = None) -> None:
             f"Saved {len(rows)} rows to {out}"
             + (f" ({failed} failed)" if failed else "")
         )
+
+        report = best_params_report(
+            rows,
+            search=search,
+            source=out,
+            tolerance=search.feasibility_tolerance,
+            driver="grid",
+        )
+        if report["cells"]:
+            best = write_best_params(out.with_suffix(".best.yaml"), report)
+            print(f"Best per cell -> {best}")
+        else:
+            print("No trial scored, so no best-parameters file was written.")
 
 
 if __name__ == "__main__":

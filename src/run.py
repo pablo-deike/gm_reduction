@@ -18,6 +18,8 @@ import json
 from pathlib import Path
 
 from src.experiments import (
+    DEFAULT_K_REDUCED,
+    DEFAULT_K_TARGET,
     ExperimentSpec,
     load_experiments,
     make_config_factory,
@@ -28,9 +30,11 @@ from src.utils import constraint_kinds_from_config, run_grid
 ROOT = Path(__file__).parent.parent
 _DIRS = json.loads((ROOT / "dirs.json").read_text())
 
-# Single source of truth for the component counts (run-level parameters).
-DEFAULT_K_TARGET = 5
-DEFAULT_K_REDUCED = 2
+# The component counts are run-level parameters and this CLI is their sole source at
+# run time. The defaults themselves live in ``src.experiments`` -- re-exported here,
+# where every caller already looks for them -- so that ``src.search_core`` can reach
+# them without importing this module.
+__all__ = ["DEFAULT_K_REDUCED", "DEFAULT_K_TARGET", "main", "run_experiment"]
 
 
 def _resolve_subdir(key: str) -> str:
@@ -90,6 +94,11 @@ def run_experiment(
         / _resolve_subdir(spec.subdir)
         / spec.data_subdir
     )
+    # `params` is what makes the output self-describing: an experiment is a search
+    # of one trial, so it records every knob it ran at in the same columns a trial
+    # does -- including `target_gen`/`init_gen`, which is why they are not passed
+    # separately. Without it a result file cannot be matched to its configuration
+    # once `experiments.yaml` has been edited.
     out_path = save_results(
         data_dir,
         spec.stem,
@@ -98,8 +107,9 @@ def run_experiment(
         k_target=k_target,
         k_reduced=k_reduced,
         constraint_kinds=constraint_kinds_from_config(make_config(run_dims[0])),
-        target_gen=spec.target_gen,
-        init_gen=spec.init_gen,
+        params=spec.hyperparams,
+        n_steps=spec.n_steps,
+        n_inits=n_inits,
         warm_start=spec.warm_start,
         trainable=spec.trainable,
     )

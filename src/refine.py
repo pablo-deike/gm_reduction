@@ -88,7 +88,6 @@ from __future__ import annotations
 import argparse
 import math
 from dataclasses import replace
-from operator import itemgetter
 from pathlib import Path
 
 import polars as pl
@@ -96,6 +95,7 @@ import torch
 
 from src.experiments import (
     LOSS_FNS,
+    SHORT_LOSS,
     ExperimentSpec,
     load_experiments,
     make_config_factory,
@@ -103,12 +103,10 @@ from src.experiments import (
 from src.reduction.params import to_mixture
 from src.search_core import (
     ROOT,
-    SPEC_AXES,
     SearchSpec,
-    hard_violations,
     load_searches,
+    rank_trials,
     rows_for_trial,
-    soft_names,
     trial_spec,
 )
 from src.training import TrainingConfig, TrainingHistory, best_key
@@ -120,10 +118,6 @@ DATA_DIR = ROOT / "data" / "refine"
 # ``src.grid_search.DATA_DIR`` and ``src.optuna_search.DATA_DIR`` without importing
 # either driver — refining a pure grid search must not require Optuna installed.
 SOURCE_DIRS = (ROOT / "data" / "grid_search", ROOT / "data" / "optuna_search")
-
-# The Parquet's ``loss_fn`` column stores ``loss_fn.__name__`` ("l2_divergence"),
-# while the manifests are keyed by the short name ("l2").
-SHORT_LOSS = {fn.__name__: name for name, fn in LOSS_FNS.items()}
 
 # A refinement runs to convergence, so these are a *cap* and a stopping rule, not a
 # budget. The window is deliberately wider than an experiment's default of 3: a search
@@ -173,50 +167,6 @@ def cells(rows: list[dict]) -> dict[tuple[int, str], list[dict]]:
 # ---------------------------------------------------------------------------
 # Selection
 # ---------------------------------------------------------------------------
-
-
-def rank_trials(
-    rows: list[dict], tolerance: float
-) -> tuple[list[tuple[dict, str]], float]:
-    """Every scored row of one cell in preference order, plus the cell's best violation.
-
-    Feasible rows first, each group sorted by ``final_divergence`` — so the head of the
-    list is the trial to refine and the tail is what to fall back on when a preferred
-    trial turns out not to be rebuildable. Each row is paired with ``"feasible"`` or
-    ``"infeasible"`` so the choice is recorded rather than assumed.
-
-    The second return value is the cell's smallest max-violation, worth reporting when
-    nothing is feasible so the caller can say how far off the whole cell was.
-    """
-    scored = [r for r in rows if r.get("final_divergence") is not None]
-    if not scored:
-        raise ValueError("no trial in this cell recorded a final divergence")
-
-    feasible, infeasible = [], []
-    for row in scored:
-        bucket = (
-            feasible
-            if all(v <= 0 for v in hard_violations(row, tolerance))
-            else infeasible
-        )
-        bucket.append(row)
-
-    by_divergence = itemgetter("final_divergence")
-    worst = min(
-        max(hard_violations(r, tolerance), default=0.0) + tolerance for r in scored
-    )
-    return (
-        [(r, "feasible") for r in sorted(feasible, key=by_divergence)]
-        + [(r, "infeasible") for r in sorted(infeasible, key=by_divergence)],
-        worst,
-    )
-
-
-def select_trial(rows: list[dict], tolerance: float) -> tuple[dict, str, float]:
-    """The single best row of one cell: feasible first, then lowest ``final_divergence``."""
-    ranked, worst = rank_trials(rows, tolerance)
-    row, selected_by = ranked[0]
-    return row, selected_by, (0.0 if selected_by == "feasible" else worst)
 
 
 def simplex_drift(params: dict) -> tuple[float, float]:
@@ -290,11 +240,15 @@ def score(reduced, target, loss_fn) -> float:
 
 
 def params_of(row: dict, base: ExperimentSpec) -> dict:
-    """The trial's full hyperparameter dict, in the shape ``resolve_params`` produces."""
-    params = {axis: row[axis] for axis in SPEC_AXES}
-    for cname in soft_names(base):
-        params[f"lambda_{cname}"] = row[f"lambda_{cname}"]
-    return params
+    """The trial's full hyperparameter dict, in the shape ``resolve_params`` produces.
+
+    A column the row predates falls back to the base experiment's own value, which is
+    what that trial ran with: an axis the search could not vary because it did not yet
+    exist was necessarily left at the base's setting. Without the fallback a search
+    Parquet written before ``target_gen``/``init_gen`` became axes raises ``KeyError``
+    and every one of its cells is skipped as unrefinable.
+    """
+    return {key: row.get(key, default) for key, default in base.hyperparams.items()}
 
 
 def refine_spec(
@@ -569,6 +523,8 @@ def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
             "final_cov_riemannian": best["cov_riemannian"],
             "best_violation": best["violation"],
             "feasible": best["feasible"],
+            "objective": best["divergence"],
+            "trial_state": "COMPLETE",
             "init_summary": summary,
             "selected_by": plan["selected_by"],
         }

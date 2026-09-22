@@ -93,8 +93,14 @@ from src.training import (
 )
 
 # Default dimensions swept by every experiment (constant across all original scripts).
-# The component counts (k_target / k_reduced) are run-level parameters and live in src/run.py.
 DEFAULT_DIMS: list[int] = [1, 2, 3]
+
+# Default component counts. These are run-level parameters -- ``src.run`` is still
+# their sole source at run time -- but they live here rather than in ``src.run`` so
+# that ``src.search_core`` can default a ``SearchSpec`` without importing the CLI,
+# which would close the loop ``search_core -> run -> results_io``.
+DEFAULT_K_TARGET = 5
+DEFAULT_K_REDUCED = 2
 
 # ---------------------------------------------------------------------------
 # Registries: short manifest keys -> concrete callables
@@ -105,6 +111,10 @@ LOSS_FNS: dict[str, Callable] = {
     "jr2": jr2_divergence,
     "cs": cs_divergence,
 }
+
+# The Parquet ``loss_fn`` column stores ``loss_fn.__name__`` ("l2_divergence"),
+# while every manifest is keyed by the short name ("l2"). This is the way back.
+SHORT_LOSS: dict[str, str] = {fn.__name__: name for name, fn in LOSS_FNS.items()}
 
 SOLVERS: dict[str, Callable[..., TrainingHistory]] = {
     "adam": run_training,
@@ -147,6 +157,22 @@ _SOFT_BUILDERS: dict[str, Callable[[float], SoftConstraintSpec]] = {
 # ---------------------------------------------------------------------------
 # Experiment specification
 # ---------------------------------------------------------------------------
+
+# The hyperparameters that are a plain ``ExperimentSpec`` field of the same name,
+# and therefore both what a search may vary (``src.search_core.SPEC_AXES``) and
+# what a result row records. ``lambda`` is not here: it lives inside the
+# constraints and fans out to one ``lambda_<name>`` per soft constraint.
+SPEC_AXES = (
+    "lr_primal",
+    "target_gen",
+    "init_gen",
+    "lr_dual",
+    "max_iter",
+    "history_size",
+    "penalty_coefficient",
+    "penalty_growth_factor",
+    "penalty_violation_tolerance",
+)
 
 
 @dataclass
@@ -215,6 +241,25 @@ class ExperimentSpec:
                 )
             if not self.trainable:
                 raise ValueError(f"{self.name!r}: `trainable` must not be empty")
+
+    @property
+    def hyperparams(self) -> dict:
+        """Every tunable knob of this experiment, in the shape a result row stores.
+
+        One key per :py:data:`SPEC_AXES` field plus ``lambda_<name>`` for each soft
+        constraint, so the dict is complete whether or not anything was searched.
+        :py:func:`src.search_core.resolve_params` is this with one trial applied, and
+        ``src.run`` writes it unchanged -- which is how a plain run comes to record
+        the configuration it ran at.
+        """
+        return {
+            **{axis: getattr(self, axis) for axis in SPEC_AXES},
+            **{
+                f"lambda_{cname}": float(entry.get("lambda", 1.0))
+                for cname, entry in self.constraints.items()
+                if entry["kind"] == "soft"
+            },
+        }
 
     @property
     def loss_callables(self) -> list[Callable]:

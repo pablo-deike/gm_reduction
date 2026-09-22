@@ -12,8 +12,8 @@ import pytest
 
 from src.experiments import ExperimentSpec
 from src.optuna_search import _constraints_of
+from src.experiments import SHORT_LOSS
 from src.refine import (
-    SHORT_LOSS,
     cells,
     load_trials,
     params_of,
@@ -21,12 +21,15 @@ from src.refine import (
     rebuild,
     refine_cell,
     refine_spec,
-    rank_trials,
-    select_trial,
     simplex_drift,
     trim,
 )
-from src.search_core import SearchSpec, hard_violations
+from src.search_core import (
+    SearchSpec,
+    hard_violations,
+    rank_trials,
+    select_trial,
+)
 from src.training import (
     TrainingConfig,
     best_key,

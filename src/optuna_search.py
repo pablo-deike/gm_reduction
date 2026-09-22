@@ -51,6 +51,7 @@ from src.experiments import LOSS_FNS, ExperimentSpec, load_experiments
 from src.search_core import (
     ROOT,
     SearchSpec,
+    best_params_report,
     build_axes,
     hard_names,
     hard_violations,
@@ -58,7 +59,9 @@ from src.search_core import (
     load_searches,
     resolve_params,
     run_one_trial,
+    score_rows,
     searched_columns,
+    write_best_params,
 )
 
 DATA_DIR = ROOT / "data" / "optuna_search"
@@ -162,10 +165,9 @@ def run_study(
             trial.set_user_attr("constraint", [INFEASIBLE] * n_hard)
             raise optuna.TrialPruned  # skipped by the sampler, still written to Parquet
 
-        constraints = _constraints_of(row, search.feasibility_tolerance)
-        trial.set_user_attr("constraint", constraints)
-        row["feasible"] = all(c <= 0 for c in constraints)
-        row["objective"] = row["final_divergence"]
+        trial.set_user_attr(
+            "constraint", _constraints_of(row, search.feasibility_tolerance)
+        )
         return row["final_divergence"]
 
     study = optuna.create_study(
@@ -177,9 +179,10 @@ def run_study(
     )
     study.optimize(objective, n_trials=n_trials)
 
+    # `score_rows` fills objective/feasible and a COMPLETE/FAIL `trial_state`; the
+    # study knows better than that -- PRUNED is neither -- so its own state wins.
+    score_rows(rows, search.feasibility_tolerance)
     for row, trial in zip(rows, study.trials):
-        row.setdefault("objective", None)
-        row.setdefault("feasible", False)
         row["trial_state"] = trial.state.name
     return rows, study
 
@@ -422,16 +425,32 @@ def main(argv: list[str] | None = None) -> None:
         )
         out = args.out or DATA_DIR / f"{search.stem}.parquet"
         out.parent.mkdir(parents=True, exist_ok=True)
-        df = pl.DataFrame(
-            [{**r, "sampler": search.sampler, "n_trials": n_trials} for r in rows],
-            infer_schema_length=None,
-        ).with_columns(pl.col("error").cast(pl.Utf8))
+        for row in rows:
+            row["sampler"], row["n_trials"] = search.sampler, n_trials
+        df = pl.DataFrame(rows, infer_schema_length=None).with_columns(
+            pl.col("error").cast(pl.Utf8)
+        )
         df.write_parquet(out)
         failed = sum(1 for r in rows if r["failed"])
         print(
             f"\nSaved {len(rows)} rows to {out}"
             + (f" ({failed} failed)" if failed else "")
         )
+
+        report = best_params_report(
+            rows,
+            search=search,
+            source=out,
+            tolerance=search.feasibility_tolerance,
+            driver="optuna",
+            sampler=search.sampler,
+            n_trials=n_trials,
+        )
+        if report["cells"]:
+            best = write_best_params(out.with_suffix(".best.yaml"), report)
+            print(f"Best per cell -> {best}")
+        else:
+            print("No trial scored, so no best-parameters file was written.")
 
 
 if __name__ == "__main__":
