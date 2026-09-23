@@ -1,0 +1,45 @@
+# Best trial per (dim, loss_fn) of a finished search -- written by the search driver
+# next to its Parquet, so a tuned configuration survives in a file rather than in
+# terminal scrollback.
+#
+# Selection is feasible first, then lowest final_divergence
+# (src.search_core.rank_trials); `src.refine` replays the same trial, so this file
+# and a refinement never disagree about which one won. A cell where nothing scored
+# is omitted, and `selected_by: infeasible` means no trial met the tolerance -- a
+# search never quietly promotes an infeasible trial.
+#
+# Keys under `params` are ExperimentSpec field names, so the block pastes straight
+# into an experiments.yaml entry; the exception is `lambda_<name>`, which belongs in
+# that entry's `constraints` as the named constraint's `lambda`.
+search: lbfgs_smoke_tuning
+base: lbfgs_hard_weight_soft_moments_l2
+driver: optuna
+source: /Users/Pablo.Garcia-Argueelles/projects/personal/gm_reduction/data/optuna_search/lbfgs_smoke_tuning.parquet
+k_target: 5
+k_reduced: 2
+n_steps: 20
+n_inits: 3
+feasibility_tolerance: 0.0001
+sampler: tpe
+n_trials: 40
+cells:
+  dim1_l2:
+    dim: 1
+    loss_fn: l2
+    trial_id: 9
+    selected_by: infeasible
+    final_divergence: 0.0018021861712137859
+    max_violation: 0.02644987901051839
+    steps_run: 20
+    params:
+      lr_primal: 0.1
+      target_gen: null
+      init_gen: null
+      lr_dual: 0.01
+      max_iter: 10
+      history_size: 10
+      penalty_coefficient: 0.1
+      penalty_growth_factor: 1.0
+      penalty_violation_tolerance: 0.0001
+      lambda_first_moment: 1.0
+      lambda_second_moment: 1.0

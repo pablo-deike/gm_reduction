@@ -52,6 +52,7 @@ from src.search_core import (
 )
 
 DATA_DIR = ROOT / "data" / "grid_search"
+PARAMS_DIR = ROOT / "params" / "grid_search"
 
 
 def expand_trials(
@@ -238,6 +239,7 @@ def main(argv: list[str] | None = None) -> None:
         rows = run_search(search, base, max_trials=args.max_trials, seed=args.seed)
         score_rows(rows, search.feasibility_tolerance)
         out = args.out or DATA_DIR / f"{search.stem}.parquet"
+        out_params = PARAMS_DIR / f"{search.stem}.yaml"
         out.parent.mkdir(parents=True, exist_ok=True)
         # `error` is all-null when nothing failed; cast so every search file has the
         # same schema whether or not it hit a crash.
@@ -259,7 +261,7 @@ def main(argv: list[str] | None = None) -> None:
             driver="grid",
         )
         if report["cells"]:
-            best = write_best_params(out.with_suffix(".best.yaml"), report)
+            best = write_best_params(out_params.with_suffix(".best.yaml"), report)
             print(f"Best per cell -> {best}")
         else:
             print("No trial scored, so no best-parameters file was written.")

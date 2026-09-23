@@ -1,0 +1,61 @@
+# Best trial per (dim, loss_fn) of a finished search -- written by the search driver
+# next to its Parquet, so a tuned configuration survives in a file rather than in
+# terminal scrollback.
+#
+# Selection is feasible first, then lowest final_divergence
+# (src.search_core.rank_trials); `src.refine` replays the same trial, so this file
+# and a refinement never disagree about which one won. A cell where nothing scored
+# is omitted, and `selected_by: infeasible` means no trial met the tolerance -- a
+# search never quietly promotes an infeasible trial.
+#
+# Keys under `params` are ExperimentSpec field names, so the block pastes straight
+# into an experiments.yaml entry; the exception is `lambda_<name>`, which belongs in
+# that entry's `constraints` as the named constraint's `lambda`.
+search: nonconvex_hard_moments_k50_optuna
+base: hard_moments
+driver: optuna
+source: /Users/Pablo.Garcia-Argueelles/projects/personal/gm_reduction/data/optuna_search/nonconvex_hard_moments_k50_optuna.parquet
+k_target: 50
+k_reduced: 10
+n_steps: 100
+n_inits: 10
+feasibility_tolerance: 0.01
+sampler: tpe
+n_trials: 20
+cells:
+  dim1_cs:
+    dim: 1
+    loss_fn: cs
+    trial_id: 17
+    selected_by: feasible
+    final_divergence: 0.00073519000725355
+    max_violation: 0.0057597517967224125
+    steps_run: 100
+    params:
+      lr_primal: 0.04000142148969964
+      target_gen: null
+      init_gen: null
+      lr_dual: 0.001696067621149891
+      max_iter: 10
+      history_size: 10
+      penalty_coefficient: 0.45221090274704034
+      penalty_growth_factor: 1.0
+      penalty_violation_tolerance: 0.0001
+  dim1_l2:
+    dim: 1
+    loss_fn: l2
+    trial_id: 12
+    selected_by: feasible
+    final_divergence: 0.00020375996828079224
+    max_violation: 0.009285163879394532
+    steps_run: 100
+    params:
+      lr_primal: 0.07205374135464714
+      target_gen: null
+      init_gen: null
+      lr_dual: 0.0005316958127334123
+      max_iter: 10
+      history_size: 10
+      penalty_coefficient: 0.13544063190159342
+      penalty_growth_factor: 1.0
+      penalty_violation_tolerance: 0.0001
