@@ -61,7 +61,7 @@ def _l2_dimensionless(raw: float, target_energy: float) -> float:
     return raw / target_energy
 
 
-def _cs_dimensionless(raw: float, target_energy: float) -> float:  # noqa: ARG001
+def _cs_dimensionless(raw: float, target_energy: float | None) -> float:  # noqa: ARG001
     r"""``1 - \cos\theta``, from ``D_{CS} = -2 \log \cos\theta``.
 
     Needs no reference energy: the raw Cauchy-Schwarz divergence is already a
