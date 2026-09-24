@@ -396,3 +396,258 @@ circle_runalls_warm_start:
     positive:      {type: weights_positive, kind: hard}
     first_moment:  {type: first_moment,     kind: hard}
     second_moment: {type: second_moment,    kind: hard}
+
+# --- circle, 100 -> 10: optimizer x Lagrangian x start ----------------------
+# The two entries above are the augmented, Runnalls-warm-started corner. The rest
+# of the factorial varies one thing each: `augmented: false` is the plain
+# Lagrangian, and dropping `warm_start` trains from the `init_spread` draw.
+
+circle_runalls_warm_start_lagrangian:
+  title: 'Circular Target from a Runnalls Warm Start, Plain Lagrangian, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lagrangian
+  stem: reduction_circle_runnalls_warm_lagrangian
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: false
+  solver: adam
+  target_gen: demo_circle
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+circle_runalls_warm_start_lagrangian_lbfgs:
+  title: 'Circular Target from a Runnalls Warm Start, Plain Lagrangian, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_circle_runnalls_warm_lagrangian
+  n_steps: 100
+  loss_fns: [l2, cs]
+  augmented: false
+  solver: lbfgs
+  target_gen: demo_circle
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+circle_cold_start:
+  title: 'Circular Target from a Cold Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented
+  stem: reduction_circle_cold
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: adam
+  target_gen: demo_circle
+  init_gen: init_spread
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+circle_cold_start_lbfgs:
+  title: 'Circular Target from a Cold Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_circle_cold
+  n_steps: 100
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: lbfgs
+  target_gen: demo_circle
+  init_gen: init_spread
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+circle_cold_start_lagrangian:
+  title: 'Circular Target from a Cold Start, Plain Lagrangian, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lagrangian
+  stem: reduction_circle_cold_lagrangian
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: false
+  solver: adam
+  target_gen: demo_circle
+  init_gen: init_spread
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+circle_cold_start_lagrangian_lbfgs:
+  title: 'Circular Target from a Cold Start, Plain Lagrangian, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_circle_cold_lagrangian
+  n_steps: 100
+  loss_fns: [l2, cs]
+  augmented: false
+  solver: lbfgs
+  target_gen: demo_circle
+  init_gen: init_spread
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+# --- circle, 100 -> 10: the convex weights-only problem ---------------------
+# Means and covariances frozen at the cold `init_spread` draw. The moment
+# constraints are dropped: with the components frozen they are linear in the
+# weights, but no nonnegative weighting of these ten components reaches the
+# circle's second moment, so kept hard they would be infeasible for every init.
+
+circle_convex_weights:
+  title: 'Circular Target, Convex Weights-Only Reduction — Hard Sum-to-One and Weight Positivity'
+  subdir: augmented
+  stem: reduction_circle_convex_weights
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: adam
+  trainable: [weights]
+  target_gen: demo_circle
+  init_gen: init_spread
+  dims: [2]
+  constraints:
+    sum_one:  {type: sum_to_one,       kind: hard}
+    positive: {type: weights_positive, kind: hard}
+
+circle_convex_weights_lbfgs:
+  title: 'Circular Target, Convex Weights-Only Reduction — Hard Sum-to-One and Weight Positivity'
+  subdir: lbfgs
+  stem: reduction_circle_convex_weights
+  n_steps: 100
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: lbfgs
+  trainable: [weights]
+  target_gen: demo_circle
+  init_gen: init_spread
+  dims: [2]
+  constraints:
+    sum_one:  {type: sum_to_one,       kind: hard}
+    positive: {type: weights_positive, kind: hard}
+
+circle_convex_weights_lagrangian:
+  title: 'Circular Target, Convex Weights-Only Reduction, Plain Lagrangian — Hard Sum-to-One and Weight Positivity'
+  subdir: lagrangian
+  stem: reduction_circle_convex_weights_lagrangian
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: false
+  solver: adam
+  trainable: [weights]
+  target_gen: demo_circle
+  init_gen: init_spread
+  dims: [2]
+  constraints:
+    sum_one:  {type: sum_to_one,       kind: hard}
+    positive: {type: weights_positive, kind: hard}
+
+circle_convex_weights_lagrangian_lbfgs:
+  title: 'Circular Target, Convex Weights-Only Reduction, Plain Lagrangian — Hard Sum-to-One and Weight Positivity'
+  subdir: lbfgs
+  stem: reduction_circle_convex_weights_lagrangian
+  n_steps: 100
+  loss_fns: [l2, cs]
+  augmented: false
+  solver: lbfgs
+  trainable: [weights]
+  target_gen: demo_circle
+  init_gen: init_spread
+  dims: [2]
+  constraints:
+    sum_one:  {type: sum_to_one,       kind: hard}
+    positive: {type: weights_positive, kind: hard}
+
+# --- circle, 100 -> 10: soft moment matching --------------------------------
+# The Runnalls-warm-started circle with the moments moved from hard constraints to
+# penalties; the weights stay hard. Optimizer x Lagrangian, as for the hard runs.
+
+circle_soft_moments:
+  title: 'Circular Target from a Runnalls Warm Start, Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
+  subdir: augmented
+  stem: reduction_circle_runnalls_warm_soft_moments
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: adam
+  target_gen: demo_circle
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
+    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
+
+circle_soft_moments_lbfgs:
+  title: 'Circular Target from a Runnalls Warm Start, Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
+  subdir: lbfgs
+  stem: reduction_circle_runnalls_warm_soft_moments
+  n_steps: 100
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: lbfgs
+  target_gen: demo_circle
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
+    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
+
+circle_soft_moments_lagrangian:
+  title: 'Circular Target from a Runnalls Warm Start, Plain Lagrangian, Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
+  subdir: lagrangian
+  stem: reduction_circle_runnalls_warm_soft_moments_lagrangian
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: false
+  solver: adam
+  target_gen: demo_circle
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
+    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
+
+circle_soft_moments_lagrangian_lbfgs:
+  title: 'Circular Target from a Runnalls Warm Start, Plain Lagrangian, Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
+  subdir: lbfgs
+  stem: reduction_circle_runnalls_warm_soft_moments_lagrangian
+  n_steps: 100
+  loss_fns: [l2, cs]
+  augmented: false
+  solver: lbfgs
+  target_gen: demo_circle
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [2]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
+    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
