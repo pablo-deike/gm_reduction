@@ -267,6 +267,10 @@ class GeneratorSpec:
     std_range: tuple[float, float] = (0.35, 0.7)  # per-axis component std
     weight_range: tuple[float, float] = (0.4, 1.0)  # weights, renormalised after
     grid: dict | None = None  # {side: L}: self-contained build, see `_grid_gm`
+    # Default component count, read by a search that sets none of its own: the target
+    # generator's for `k_target`, the init generator's for `k_reduced`. `build` still
+    # takes `k` explicitly and ignores this.
+    k: int | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.region, dict):

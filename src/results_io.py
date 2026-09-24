@@ -43,7 +43,9 @@ leaves ``feasible`` null because an ``ExperimentSpec`` carries no feasibility
 tolerance to judge itself against.
 
 **Refine** (:py:data:`REFINE_FIELDS`) -- ``source``, ``selected_by``, ``converged``,
-``best_step`` and the rest of ``src.refine``'s provenance. Null everywhere else.
+``best_step`` and the rest of ``src.refine``'s provenance, plus ``final_params``: the
+mixture the ``final_*`` columns describe (``finals`` holds last iterates, which is not
+it when ``final_from`` is ``best``). Null everywhere else.
 
 Naming
 ------
@@ -121,6 +123,7 @@ REFINE_FIELDS: dict = {
     "final_from": None,
     "best_init": None,
     "best_step": None,
+    "final_params": None,
     "best_violation": None,
     "init_summary": [],
     "selected_by": None,

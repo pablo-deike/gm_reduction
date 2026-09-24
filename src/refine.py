@@ -61,11 +61,11 @@ inherit, so it is not carried over; ``--stagnation-window 0`` restores it.
 Selection
 ---------
 
-Per cell, **feasible first, then lowest divergence** — the rule
+Per cell, **feasible first, then lowest objective** — the rule
 :func:`src.optuna_search.best_feasible` applies to a study, applied here to the
 Parquet so it works for a grid search too (a grid Parquet has no ``feasible``
 column; :func:`src.search_core.hard_violations` recomputes it). When no trial in a
-cell is feasible the lowest-divergence one is refined anyway and the row records
+cell is feasible the least-violating one is refined anyway and the row records
 ``selected_by="infeasible"`` — a refinement never quietly promotes an infeasible
 trial to a feasible one.
 
@@ -73,6 +73,10 @@ An off-simplex stored result (``KNOWN_ISSUES.md`` section 3) no longer disqualif
 trial, which it did while the mixtures were being continued: what a replay needs from the
 winning trial is its hyperparameters, and those are always readable. :func:`rebuild` and
 :func:`simplex_drift` survive for :func:`check_target` and for notebook use.
+
+After writing, the target of every refined ``dim`` is also reduced with the classical
+methods (:mod:`src.run_classical`) into ``data/classical/<stem>.parquet``, so each
+refinement comes with its benchmark. Skipped on ``--dry-run``.
 
 Usage::
 
@@ -101,12 +105,16 @@ from src.experiments import (
     make_config_factory,
 )
 from src.reduction.params import to_mixture
+from src.run_classical import classical_rows, write_classical
 from src.search_core import (
     ROOT,
     SearchSpec,
     load_searches,
+    penalised,
     rank_trials,
     rows_for_trial,
+    soft_names,
+    soft_weights,
     trial_spec,
 )
 from src.training import TrainingConfig, TrainingHistory, best_key
@@ -400,14 +408,17 @@ def init_summary(history: TrainingHistory) -> list[dict]:
             "steps_run": run.steps_run,
             "best_step": best.get("step"),
             "best_divergence": best.get("divergence"),
+            "best_objective": best.get("objective"),
             "best_violation": best.get("violation"),
             "feasible": best.get("feasible"),
+            # The mixture at `best_step`; `finals` holds the last iterate instead.
+            "best_params": best.get("params"),
         }
         for i, (run, best) in enumerate(zip(history.init_histories, history.init_bests))
     ]
 
 
-def headline(history: TrainingHistory, final_from: str) -> dict:
+def headline(history: TrainingHistory, final_from: str, base: ExperimentSpec) -> dict:
     r"""The single iterate the row's ``final_*`` columns describe.
 
     ``best`` is the best iterate any initialisation passed through, chosen across them
@@ -425,16 +436,24 @@ def headline(history: TrainingHistory, final_from: str) -> dict:
         step = bests[index]["step"]
     else:
         # No `best` recorded (no feasible_tolerance) or `--final last`: rank the runs on
-        # where they actually stopped, and report that step.
-        index = min(
-            range(len(runs)),
-            key=lambda i: runs[i].divergence[-1] if runs[i].divergence else math.inf,
-        )
+        # where they actually stopped, by the search objective, and report that step.
+        def last_objective(run: TrainingHistory) -> float:
+            if not run.divergence:
+                return math.inf
+            soft = {n: run.constraint_violations[n][-1] for n in soft_names(base)}
+            return penalised(run.divergence[-1], soft, base)
+
+        index = min(range(len(runs)), key=lambda i: last_objective(runs[i]))
         step = runs[index].steps_run - 1
     run, best = runs[index], bests[index]
     return {
         "init": index,
         "step": step,
+        # The mixture itself, so the row can be rescored: `finals` only holds last
+        # iterates, which is not this one when `final_from` is `best`.
+        "params": best["params"]
+        if final_from == "best" and best
+        else history.all_final_params[index],
         "divergence": run.divergence[step],
         "normalized_divergence": run.normalized_divergence[step]
         if run.normalized_divergence
@@ -468,6 +487,9 @@ def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
             make_config_factory(spec, k_reduced=k_reduced)(cfg_dim),
             min_abs_change=plan["min_change"],
             feasible_tolerance=tolerance,
+            # Rank iterates as the search ranked trials: soft penalties at the base's
+            # lambda, whatever lambda this trial trained with.
+            objective_weights=soft_weights(plan["base"]),
         )
 
     results = run_grid(
@@ -488,7 +510,15 @@ def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
     converged = history.steps_run < spec.n_steps
     trim(history)
 
-    best = headline(history, plan["final_from"])
+    best = headline(history, plan["final_from"], plan["base"])
+    # The search objective, at this iterate: its soft penalties come from the run that
+    # produced it, at the same step.
+    run = history.init_histories[best["init"]]
+    objective = penalised(
+        best["divergence"],
+        {n: run.constraint_violations[n][best["step"]] for n in soft_names(plan["base"])},
+        plan["base"],
+    )
     summary = init_summary(history)
 
     rows = rows_for_trial(
@@ -517,13 +547,14 @@ def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
             "final_from": plan["final_from"],
             "best_init": best["init"],
             "best_step": best["step"],
+            "final_params": best["params"],
             "final_divergence": best["divergence"],
             "final_normalized_divergence": best["normalized_divergence"],
             "final_mean_mahalanobis": best["mean_mahalanobis"],
             "final_cov_riemannian": best["cov_riemannian"],
             "best_violation": best["violation"],
             "feasible": best["feasible"],
-            "objective": best["divergence"],
+            "objective": objective,
             "trial_state": "COMPLETE",
             "init_summary": summary,
             "selected_by": plan["selected_by"],
@@ -779,6 +810,11 @@ def main(argv: list[str] | None = None) -> None:
         )
         df.write_parquet(out)
         print(f"\nSaved {len(rows)} rows to {out}")
+
+        # The classical benchmark on the same targets, in its own file and schema.
+        print("\n  classical reductions (src.run_classical):")
+        classical = classical_rows(rows, search, out)
+        print(f"Saved {len(classical)} rows to {write_classical(classical, search.stem)}")
 
 
 if __name__ == "__main__":

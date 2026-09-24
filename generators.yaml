@@ -24,6 +24,9 @@
 #   weight_range: [0.4, 1.0]  # weights, renormalised to sum to one afterwards
 #   grid: null            # {side: L} -- self-contained grid build; ignores every
 #                         #   field above (see the uniform_box entry)
+#   k: null               # default component count: a search that sets no
+#                         #   k_target / k_reduced takes it from its base's
+#                         #   target_gen / init_gen (search > generator > default)
 #
 # See src/generators.py for the math: a new shape is one r*(u) branch, a new
 # limit is one GeneratorSpec field.

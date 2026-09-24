@@ -155,7 +155,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--loss-fns",
         nargs="+",
         default=None,
-        help="Override the divergences to sweep (l2/jr2/cs).",
+        help="Override the divergences to sweep (l2/cs).",
     )
     parser.add_argument(
         "--stagnation-window",
@@ -237,7 +237,7 @@ def main(argv: list[str] | None = None) -> None:
             continue
 
         rows = run_search(search, base, max_trials=args.max_trials, seed=args.seed)
-        score_rows(rows, search.feasibility_tolerance)
+        score_rows(rows, search.feasibility_tolerance, base)
         out = args.out or DATA_DIR / f"{search.stem}.parquet"
         out_params = PARAMS_DIR / f"{search.stem}.yaml"
         out.parent.mkdir(parents=True, exist_ok=True)

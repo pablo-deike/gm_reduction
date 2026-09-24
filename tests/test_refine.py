@@ -28,6 +28,7 @@ from src.search_core import (
     SearchSpec,
     hard_violations,
     rank_trials,
+    search_objective,
     select_trial,
 )
 from src.training import (
@@ -163,15 +164,22 @@ def test_lowest_divergence_wins_among_feasible_trials():
     assert select_trial(rows, TOL)[0]["trial_id"] == 1
 
 
-def test_no_feasible_trial_falls_back_and_says_so():
+def test_no_feasible_trial_falls_back_to_the_least_violating_and_says_so():
+    """Not the lowest divergence: that one can win by abandoning the constraints."""
     rows = [
         make_row(trial_id=0, final_divergence=0.3, constraints=hard(5.0)),
         make_row(trial_id=1, final_divergence=0.2, constraints=hard(7.0)),
     ]
     row, selected_by, worst = select_trial(rows, TOL)
-    assert row["trial_id"] == 1
+    assert row["trial_id"] == 0
     assert selected_by == "infeasible"
     assert worst == pytest.approx(5.0)  # the cell's smallest max-violation
+
+
+def test_the_objective_adds_soft_penalties_at_the_base_lambda():
+    """A trial that shrank its own lambda must not shrink its penalty in the score."""
+    row = make_row(lambda_first_moment=0.1)  # final soft penalty 0.4; base lambda 2.0
+    assert search_objective(row, make_base()) == pytest.approx(0.5 + 2.0 * 0.4)
 
 
 def test_ranking_puts_every_feasible_trial_ahead_of_every_infeasible_one():
@@ -277,14 +285,14 @@ def test_simplex_drift_reports_both_directions():
 
 def test_best_key_prefers_feasible_then_lowest_divergence():
     """The rule `_keep_best` applies within a run, used across runs by `src.refine`."""
-    feasible_good = {"feasible": True, "divergence": 0.2, "violation": 1e-9}
-    feasible_bad = {"feasible": True, "divergence": 0.9, "violation": 1e-9}
+    feasible_good = {"feasible": True, "objective": 0.2, "violation": 1e-9}
+    feasible_bad = {"feasible": True, "objective": 0.9, "violation": 1e-9}
     infeasible_better_divergence = {
         "feasible": False,
-        "divergence": 0.01,
+        "objective": 0.01,
         "violation": 0.5,
     }
-    infeasible_less_violating = {"feasible": False, "divergence": 9.0, "violation": 0.1}
+    infeasible_less_violating = {"feasible": False, "objective": 9.0, "violation": 0.1}
 
     ranked = sorted(
         [
@@ -429,6 +437,13 @@ def test_with_nothing_feasible_the_least_violating_step_is_kept():
     assert best["feasible"] is False
 
 
+def test_the_untrained_start_is_never_the_best():
+    """Step 0 sits on the simplex, so "feasible first" would otherwise always pick it."""
+    best = _offer({}, _cfg(), [0.1, 0.4], [1e-3, 5.0])
+    assert best["step"] == 1
+    assert best["feasible"] is False
+
+
 def test_keeping_the_best_is_opt_in():
     assert TrainingConfig().feasible_tolerance is None
     best = _offer({}, TrainingConfig(hard_constraints={"sum_one": None}), [0.5], [1e-3])
@@ -555,6 +570,7 @@ def stub_history(config, divergence=0.4, best_step=3, best_divergence=0.35):
         best={
             "step": best_step,
             "divergence": best_divergence,
+            "objective": best_divergence,
             "violation": 1e-6,
             "feasible": True,
             "params": gm_params([0.5, 0.5]),
@@ -638,6 +654,7 @@ def test_all_four_final_columns_describe_the_same_step(monkeypatch):
         history.mean_mahalanobis = [100.0 / (i + 1) for i in range(n)]
         history.cov_riemannian = [1000.0 / (i + 1) for i in range(n)]
         history.best["divergence"] = history.divergence[3]
+        history.best["objective"] = history.divergence[3]
         return history
 
     monkeypatch.setattr(ExperimentSpec, "run_fn", property(lambda self: run))
@@ -724,6 +741,7 @@ def test_an_infeasible_fallback_is_recorded_as_such(monkeypatch):
             best={
                 "step": 2,
                 "divergence": 0.4,
+                "objective": 0.4,
                 "violation": 5.0,
                 "feasible": False,
                 "params": gm_params([0.5, 0.5]),

@@ -25,7 +25,7 @@ soft_weight_mean:
   subdir: lagrangian
   stem: reduction_soft_weight_mean
   n_steps: 1000
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   constraints:
     sum_one:      {type: sum_to_one,       kind: hard}
     positive:     {type: weights_positive, kind: soft, lambda: 0.5}
@@ -46,7 +46,7 @@ hard_mean:
   subdir: lagrangian
   stem: reduction_hard_mean
   n_steps: 100
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   constraints:
     sum_one:      {type: sum_to_one,       kind: hard}
     positive:     {type: weights_positive, kind: hard}
@@ -57,7 +57,7 @@ hard_moments:
   subdir: lagrangian
   stem: reduction_hard_moments
   n_steps: 100
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   augmented: true
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard}
@@ -70,7 +70,7 @@ hard_weight_soft_moments:
   subdir: lagrangian
   stem: reduction_hard_weight_soft_moments
   n_steps: 100
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard, equality: true}
     positive:      {type: weights_positive, kind: hard}
@@ -82,7 +82,7 @@ hard_weight_soft_mean:
   subdir: lagrangian
   stem: reduction_hard_weight_soft_mean
   n_steps: 50
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   lr_primal: 0.01
   constraints:
     sum_one:      {type: sum_to_one,       kind: hard}
@@ -96,7 +96,7 @@ augmented_hard_weight_soft_moments:
   subdir: augmented
   stem: reduction_augmented_hard_weight_soft_moments
   n_steps: 50
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   augmented: true
   lr_primal: 0.01
   penalty_coefficient: 1.0
@@ -156,7 +156,7 @@ hard_moments_lbfgs:
   subdir: lbfgs
   stem: reduction_hard_moments
   n_steps: 50
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   solver: lbfgs
   augmented: true
   constraints:
@@ -341,7 +341,7 @@ shaped_hard_moments:
   subdir: lagrangian
   stem: reduction_hard_moments
   n_steps: 100
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   augmented: true
   target_gen: demo_circle
   init_gen: init_spread
@@ -357,7 +357,7 @@ hexagon_hard_weight_soft_moments:
   subdir: lagrangian
   stem: reduction_hard_weight_soft_moments
   n_steps: 100
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   target_gen: demo_hexagon
   init_gen: init_spread
   dims: [2]
@@ -377,7 +377,7 @@ grid_quadrant_hard_moments:
   subdir: lbfgs 
   stem: reduction_grid_quadrant_hard_moments
   n_steps: 50
-  loss_fns: [l2, jr2, cs]
+  loss_fns: [l2, cs]
   augmented: true
   solver: lbfgs
   target_gen: uniform_box

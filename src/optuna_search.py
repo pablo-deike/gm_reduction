@@ -10,9 +10,10 @@ near what has worked so far.
 The price is that a sampler needs an objective, which the grid path deliberately does
 not have. Here it is:
 
-* **minimise** the final divergence of the trial, and
+* **minimise** :func:`src.search_core.search_objective` -- the final divergence plus
+  each soft constraint's final penalty at the base experiment's ``lambda`` -- and
 * hand the final **hard**-constraint violations to Optuna as constraints, so it
-  prefers feasible trials and only compares divergence among them.
+  prefers feasible trials and only compares the objective among them.
 
 The divergence is the objective whether or not the base freezes its components: it is
 what the training loops exist to minimise. The convex (weights-only) base has a
@@ -21,8 +22,9 @@ to compare a finished run against, produced separately by
 ``src.run_convex_weights``.
 
 Only *hard* constraints are treated as constraints. A soft constraint is a penalty
-term inside the objective — it is already reflected in ``augmented_loss`` — so scoring
-it again as a feasibility requirement would double-count it. A base experiment with no
+term inside the objective, so scoring it again as a feasibility requirement would
+double-count it. Its weight is the base's ``lambda``, fixed across trials, so a search
+over ``lambda`` cannot win by shrinking its own penalty. A base experiment with no
 hard constraints runs as plain unconstrained TPE.
 
 One study is created per ``(dim, loss_fn)`` cell, each with its own sampler state,
@@ -60,6 +62,7 @@ from src.search_core import (
     resolve_params,
     run_one_trial,
     score_rows,
+    search_objective,
     searched_columns,
     write_best_params,
 )
@@ -168,7 +171,7 @@ def run_study(
         trial.set_user_attr(
             "constraint", _constraints_of(row, search.feasibility_tolerance)
         )
-        return row["final_divergence"]
+        return search_objective(row, base)
 
     study = optuna.create_study(
         direction="minimize",
@@ -181,7 +184,7 @@ def run_study(
 
     # `score_rows` fills objective/feasible and a COMPLETE/FAIL `trial_state`; the
     # study knows better than that -- PRUNED is neither -- so its own state wins.
-    score_rows(rows, search.feasibility_tolerance)
+    score_rows(rows, search.feasibility_tolerance, base)
     for row, trial in zip(rows, study.trials):
         row["trial_state"] = trial.state.name
     return rows, study
@@ -222,23 +225,25 @@ def _report_best(study: optuna.Study, search: SearchSpec, n_hard: int) -> None:
 
     best = best_feasible(study, n_hard)
     if best is None:
-        loose = min(completed, key=lambda t: t.value)
-        worst = max(
-            max(t.user_attrs.get("constraint", [INFEASIBLE] * n_hard), default=0.0)
-            for t in completed
-        )
+
+        def violation(t: optuna.trial.FrozenTrial) -> float:
+            return max(t.user_attrs.get("constraint", [INFEASIBLE] * n_hard), default=0.0)
+
+        # Least-violating first, as `src.search_core.rank_trials` ranks them.
+        loose = min(completed, key=lambda t: (violation(t), t.value))
+        worst = violation(loose)
         print(
             f"  no feasible trial at tolerance {search.feasibility_tolerance:g} "
-            f"(smallest max-violation over budget: {worst:.3g})"
+            f"(smallest max-violation, shifted by it: {worst:.3g})"
         )
         print(
-            f"  best *infeasible* trial {loose.number}: divergence={loose.value:.6g}  "
+            f"  least-violating trial {loose.number}: objective={loose.value:.6g}  "
             + _show(loose.params)
         )
         return
 
     print(
-        f"  best feasible: trial {best.number} divergence={best.value:.6g}  "
+        f"  best feasible: trial {best.number} objective={best.value:.6g}  "
         + _show(best.params)
     )
 
@@ -338,7 +343,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--loss-fns",
         nargs="+",
         default=None,
-        help="Override the divergences to sweep (l2/jr2/cs).",
+        help="Override the divergences to sweep (l2/cs).",
     )
     parser.add_argument(
         "--stagnation-window",

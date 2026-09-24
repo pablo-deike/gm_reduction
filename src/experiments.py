@@ -29,7 +29,7 @@ Schema of one manifest entry::
       subdir: k5_to_k2_lagrangian   # key into dirs.json["experiments"]
       stem: reduction_my_experiment # output file stem
       n_steps: 100
-      loss_fns: [l2, jr2, cs]       # keys into LOSS_FNS
+      loss_fns: [l2, cs]            # keys into LOSS_FNS
       solver: adam                  # adam | lbfgs
       augmented: false              # use_augmented_lagrangian
       lr_primal: 0.001              # optional, default 1e-3
@@ -108,6 +108,9 @@ DEFAULT_K_REDUCED = 2
 
 LOSS_FNS: dict[str, Callable] = {
     "l2": l2_divergence,
+    # Not trained on: the order-2 Jensen-Renyi divergence can be negative for two valid
+    # densities (a narrower q scores below q = p), so its minimum is not the target.
+    # Kept so results that recorded it still load; no manifest names it.
     "jr2": jr2_divergence,
     "cs": cs_divergence,
 }

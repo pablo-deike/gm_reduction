@@ -19,6 +19,8 @@ from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpe
 from src.moments import moment_distances, overall_moments, target_reference
 from src.normalization import dimensionless, target_energy
 
+# Jitter on a *trainable* Cholesky diagonal. A frozen covariance gets none: freezing
+# means the run keeps exactly the components it was given.
 SIGMA = 1e-4
 
 #: The reduced-GM tensors a run may optimise. Every loop below takes its parameter
@@ -65,10 +67,12 @@ class TrainingHistory:
         does not. Reported only, like ``mean_mahalanobis``: the loops still
         optimise and early-stop on ``divergence``.
     steps_run
-        Number of steps actually executed before the early stop, recorded
-        *before* the histories are right-padded back to ``config.n_steps``.
-        Equal to ``config.n_steps`` when the run used its whole budget, so a
-        smaller value is the signal that the divergence plateaued early.
+        Number of states recorded before the early stop -- the untrained start plus
+        each update taken -- counted *before* the histories are right-padded back to
+        ``config.n_steps``. Equal to ``config.n_steps`` when the run used its whole
+        budget, so a smaller value is the signal that the divergence plateaued early.
+        Every loop records the same way (:func:`_record_state`): index 0 is the start,
+        and the last recorded state is exactly the mixture in ``all_final_params``.
     constraint_violations
         Per-step violation magnitude for each named constraint.
         Hard constraints: sum of positive (violated) constraint values.
@@ -219,15 +223,23 @@ def _should_stop(
 def best_key(best: dict) -> tuple[bool, float]:
     """Sort key for "the better iterate"; smaller is better.
 
-    Feasible first, then lowest divergence among feasible ones, then least-violating
+    Feasible first, then lowest ``objective`` among feasible ones, then least-violating
     among those that never were. Shared so the rule is stated once: :func:`_keep_best`
     applies it within a run, and ``src.refine`` applies it *across* the runs of a cell
-    to pick which initialisation's iterate the row reports.
+    to pick which initialisation's iterate the row reports. It is also the search's
+    rule across trials (:func:`src.search_core.rank_trials`).
     """
     return (
         not best["feasible"],
-        best["divergence"] if best["feasible"] else best["violation"],
+        best["objective"] if best["feasible"] else best["violation"],
     )
+
+
+def _soft_penalty(
+    weights: dict[str, float], constraint_history: dict[str, list[float]]
+) -> float:
+    r"""``\sum_i w_i P_i`` at the latest recorded step, over the soft constraints in ``weights``."""
+    return sum(w * constraint_history[name][-1] for name, w in weights.items())
 
 
 def _keep_best(
@@ -238,23 +250,37 @@ def _keep_best(
     constraint_history: dict[str, list[float]],
 ) -> None:
     """Keep this step in ``best`` if it beats what is there: feasible (every hard
-    violation within ``config.feasible_tolerance``) first, then lowest divergence;
+    violation within ``config.feasible_tolerance``) first, then lowest objective;
     least-violating when nothing is ever feasible, with ``best["feasible"]`` saying so.
+
+    The objective is the divergence plus each soft penalty weighted by
+    ``config.objective_weights`` -- the run's own soft weights unless a caller set the
+    search's (``src.refine`` does) -- and the bare divergence with no soft constraint.
 
     The violations oscillate on a plateau, so the step a run stops on is arbitrary and
     is often worse and less feasible than one it already passed. No-op unless
     ``feasible_tolerance`` is set. Called where the histories are recorded, so the
     snapshot is the state they describe.
+
+    The untrained start is never a candidate. It usually sits on the simplex, so under
+    "feasible first" it would beat every trained iterate of a run that never regains
+    feasibility. Every loop records it at step 0, so step 0 is skipped here.
     """
-    if config.feasible_tolerance is None or not divergence_history:
+    if config.feasible_tolerance is None or len(divergence_history) < 2:
         return
     violation = max(
         (constraint_history[n][-1] for n in config.hard_constraints), default=0.0
     )
     divergence = divergence_history[-1]
     feasible = violation <= config.feasible_tolerance
+    weights = (
+        config.objective_weights
+        if config.objective_weights is not None
+        else {name: spec.weight for name, spec in config.soft_constraints.items()}
+    )
     candidate = {
         "divergence": divergence,
+        "objective": divergence + _soft_penalty(weights, constraint_history),
         "violation": violation,
         "feasible": feasible,
     }
@@ -263,12 +289,60 @@ def _keep_best(
     if best and best_key(candidate) >= best_key(best):
         return
     best.update(
+        **candidate,
         step=len(divergence_history) - 1,
-        divergence=divergence,
-        violation=violation,
-        feasible=feasible,
         params=extract_gm_params(gm),
     )
+
+
+def _record_state(  # noqa: PLR0913
+    reduced_gm: GaussianMixture,
+    target_gm: GaussianMixture,
+    loss_fn: Callable[[GaussianMixture, GaussianMixture], torch.Tensor],
+    config: "TrainingConfig",
+    *,
+    energy: float,
+    reference: tuple[torch.Tensor, torch.Tensor],
+    cmp: GmOptimizer | None,
+    best: dict,
+    divergence: list[float],
+    normalized: list[float],
+    mean_distances: list[float],
+    cov_distances: list[float],
+    augmented: list[float],
+    constraints: dict[str, list[float]],
+    penalties: dict[str, list[float]],
+) -> None:
+    r"""Record one state -- the one *entering* a step -- in every per-step series.
+
+    The one recording routine of every loop, so all solvers share one convention:
+    index 0 is the untrained start, index ``t`` the state after ``t`` updates, and a
+    loop takes no update after its last record, so the mixture it returns is exactly
+    the last state recorded. 
+ho is recorded as the value in force for the update that
+    follows. Called under ``torch.no_grad``.
+    """
+    raw = loss_fn(reduced_gm, target_gm).item()
+    divergence.append(raw)
+    normalized.append(dimensionless(loss_fn, raw, energy))
+    _record_moment_distances(reduced_gm, reference, mean_distances, cov_distances)
+    _record_violations(
+        reduced_gm,
+        target_gm,
+        config.hard_constraints,
+        config.soft_constraints,
+        constraints,
+    )
+    _record_augmented(raw, config.soft_constraints, constraints, augmented)
+    if cmp is not None:
+        _record_penalties(cmp, penalties)
+    _keep_best(best, config, reduced_gm, divergence, constraints)
+
+
+def _last_step(step: int, divergence: list[float], config: "TrainingConfig", rel_tol: float) -> bool:
+    """True when the state just recorded is the run's last: the budget is spent or the
+    divergence has settled. Checked *before* the update, so none follows the last record."""
+    return step == config.n_steps - 1 or _should_stop(divergence, config, rel_tol)
 
 
 def _right_pad(series: list[float], length: int) -> None:
@@ -319,6 +393,26 @@ def _record_violations(
         )
     for name, spec in soft_specs.items():
         violations[name].append(spec.fn(reduced_gm, target_gm).item())
+
+
+def _record_augmented(
+    raw: float,
+    soft_specs: dict[str, SoftConstraintSpec],
+    constraint_history: dict[str, list[float]],
+    augmented: list[float],
+) -> None:
+    """Append the divergence plus the weighted soft penalties just recorded.
+
+    Exactly ``GmOptimizer.compute_cmp_state``'s ``loss`` at the recorded state, built from
+    values already in hand, so it needs no extra forward pass and every loop records it
+    at the same state as the divergence.
+    """
+    augmented.append(
+        raw
+        + _soft_penalty(
+            {name: spec.weight for name, spec in soft_specs.items()}, constraint_history
+        )
+    )
 
 
 def _penalty_history(cmp: GmOptimizer) -> dict[str, list[float]]:
@@ -381,7 +475,7 @@ class TrainingConfig:
     snapshot_steps
         Optional list of step indices at which to record the reduced GM's parameters into ``TrainingHistory.snapshots`` (captured at the start of the step, so index 0 is the initial state). ``None`` records nothing. Used only by the interactive demos.
     n_steps
-        Number of training steps to run.
+        Number of states to record: the untrained start plus ``n_steps - 1`` updates. No update follows the last record, so the returned mixture is the last state recorded.
     lr_primal
         Learning rate for the primal optimizer (optimizing the Gaussian mixture parameters).
     lr_dual
@@ -402,6 +496,8 @@ class TrainingConfig:
         Opt in to :func:`_divergence_settled`: stop once the divergence's window mean moves by less than this, absolutely. ``None`` keeps the pairwise plateau test, so existing experiments and searches are unaffected. Used by :mod:`src.refine`.
     feasible_tolerance
         Opt in to :func:`_keep_best`: track the best iterate the run passes through, counting a step feasible when every hard violation is within this. ``None`` records nothing. Used by :mod:`src.refine`.
+    objective_weights
+        Weight of each soft penalty in the best-iterate objective (:func:`_keep_best`). ``None`` uses the run's own soft weights; :mod:`src.refine` sets the base experiment's ``lambda`` so a run ranks its iterates exactly as the search ranked trials.
     """
 
     hard_constraints: dict[str, HardConstraintSpec] = field(default_factory=dict)
@@ -419,6 +515,7 @@ class TrainingConfig:
     stagnation_window: int = 3
     min_abs_change: float | None = None
     feasible_tolerance: float | None = None
+    objective_weights: dict[str, float] | None = None
 
 
 def run_training(
@@ -459,7 +556,7 @@ def run_training(
     lower_cholesky_raw = (
         (
             torch.linalg.cholesky(reduced_gm.covariances)
-            + SIGMA * torch.eye(reduced_gm.dim)
+            + (SIGMA * torch.eye(reduced_gm.dim) if train_cov else 0.0)
         )
         .detach()
         .requires_grad_(train_cov)
@@ -493,6 +590,20 @@ def run_training(
     penalty_updater = _make_penalty_updater(config)
     snapshot_steps = set(config.snapshot_steps or ())
     snapshots: dict[int, dict] = {}
+    # Every series `_record_state` appends to, bundled once for the loop below.
+    record = {
+        "energy": energy,
+        "reference": reference,
+        "cmp": cmp,
+        "best": best,
+        "divergence": divergence_history,
+        "normalized": normalized_history,
+        "mean_distances": mean_distance_history,
+        "cov_distances": cov_distance_history,
+        "augmented": augmented_loss_history,
+        "constraints": constraint_history,
+        "penalties": penalty_history,
+    }
 
     if config.hard_constraints:
         dual_optimizer = torch.optim.Adam(
@@ -510,26 +621,10 @@ def run_training(
             reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
                 -1, -2
             )
-            # Record the divergence and violations of the state *entering* this step,
-            # so index 0 is the untouched initialisation and every entry lines up with
-            # the augmented loss below (``roll`` also reports its cmp_state pre-step).
             with torch.no_grad():
-                raw = loss_fn(reduced_gm, target_gm).item()
-                divergence_history.append(raw)
-                normalized_history.append(dimensionless(loss_fn, raw, energy))
-                _record_moment_distances(
-                    reduced_gm, reference, mean_distance_history, cov_distance_history
-                )
-                _record_violations(
-                    reduced_gm,
-                    target_gm,
-                    config.hard_constraints,
-                    config.soft_constraints,
-                    constraint_history,
-                )
-                _keep_best(
-                    best, config, reduced_gm, divergence_history, constraint_history
-                )
+                _record_state(reduced_gm, target_gm, loss_fn, config, **record)
+            if _last_step(step, divergence_history, config, rel_tol):
+                break
             roll_out = constrained_optimizer.roll(
                 compute_cmp_state_kwargs={
                     "inputs": reduced_gm,
@@ -537,16 +632,8 @@ def run_training(
                     "loss_fn": loss_fn,
                 }
             )
-            loss = roll_out.cmp_state.loss
-            augmented_loss_history.append(loss.item())  # type: ignore[no-untyped-call]
-            with torch.no_grad():
-                # Record \rho *before* growing it, so the series shows the value that
-                # was actually in force during this step.
-                _record_penalties(cmp, penalty_history)
             if penalty_updater is not None:
                 penalty_updater.step(roll_out.cmp_state.observed_constraints)
-            if _should_stop(divergence_history, config, rel_tol):
-                break
     else:
         for step in range(config.n_steps):
             if step in snapshot_steps:
@@ -557,33 +644,15 @@ def run_training(
             reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
                 -1, -2
             )
+            with torch.no_grad():
+                _record_state(reduced_gm, target_gm, loss_fn, config, **record)
+            if _last_step(step, divergence_history, config, rel_tol):
+                break
             state = cmp.compute_cmp_state(
                 inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
             )
-            loss = state.loss
-            # Record the state *entering* this step (see the hard-constraint branch).
-            with torch.no_grad():
-                raw = loss_fn(reduced_gm, target_gm).item()
-                divergence_history.append(raw)
-                normalized_history.append(dimensionless(loss_fn, raw, energy))
-                _record_moment_distances(
-                    reduced_gm, reference, mean_distance_history, cov_distance_history
-                )
-                _record_violations(
-                    reduced_gm,
-                    target_gm,
-                    config.hard_constraints,
-                    config.soft_constraints,
-                    constraint_history,
-                )
-                _keep_best(
-                    best, config, reduced_gm, divergence_history, constraint_history
-                )
-            loss.backward()  # type: ignore[no-untyped-call]
+            state.loss.backward()  # type: ignore[no-untyped-call]
             primal_optimizer.step()
-            augmented_loss_history.append(loss.item())  # type: ignore[no-untyped-call]
-            if _should_stop(divergence_history, config, rel_tol):
-                break
 
     steps_run = len(divergence_history)
     for series in (
@@ -676,7 +745,7 @@ def run_training_unrolled(
     lower_cholesky_raw = (
         (
             torch.linalg.cholesky(prediction_gm.covariances)
-            + SIGMA * torch.eye(prediction_gm.dim)
+            + (SIGMA * torch.eye(prediction_gm.dim) if train_cov else 0.0)
         )
         .detach()
         .requires_grad_(train_cov)
@@ -720,6 +789,20 @@ def run_training_unrolled(
     }
     snapshot_steps = set(config.snapshot_steps or ())
     snapshots: dict[int, dict] = {}
+    # Every series `_record_state` appends to. No Cooper problem and no \rho here.
+    record = {
+        "energy": energy,
+        "reference": reference,
+        "cmp": None,
+        "best": best,
+        "divergence": divergence_history,
+        "normalized": normalized_history,
+        "mean_distances": mean_distance_history,
+        "cov_distances": cov_distance_history,
+        "augmented": augmented_loss_history,
+        "constraints": constraint_history,
+        "penalties": {},
+    }
 
     for step in range(config.n_steps):
         if step in snapshot_steps:
@@ -733,6 +816,10 @@ def run_training_unrolled(
         prediction_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
             -1, -2
         )
+        with torch.no_grad():
+            _record_state(prediction_gm, target_gm, loss_fn, config, **record)
+        if _last_step(step, divergence_history, config, rel_tol):
+            break
 
         # --- CMP state: the reported loss f(x) and the raw violations g(x). ---
         loss = loss_fn(prediction_gm, target_gm)
@@ -773,27 +860,6 @@ def run_training_unrolled(
                         # Inequality multipliers must stay non-negative; equality
                         # multipliers are free.
                         multiplier.clamp_(min=0.0)
-
-        augmented_loss_history.append(loss.item())
-        with torch.no_grad():
-            raw = loss_fn(prediction_gm, target_gm).item()
-            divergence_history.append(raw)
-            normalized_history.append(dimensionless(loss_fn, raw, energy))
-            _record_moment_distances(
-                prediction_gm, reference, mean_distance_history, cov_distance_history
-            )
-            _record_violations(
-                prediction_gm,
-                target_gm,
-                config.hard_constraints,
-                config.soft_constraints,
-                constraint_history,
-            )
-            _keep_best(
-                best, config, prediction_gm, divergence_history, constraint_history
-            )
-        if _should_stop(divergence_history, config, rel_tol):
-            break
 
     steps_run = len(divergence_history)
     for series in (
@@ -873,7 +939,7 @@ def run_training_without_roll(
     lower_cholesky_raw = (
         (
             torch.linalg.cholesky(reduced_gm.covariances)
-            + SIGMA * torch.eye(reduced_gm.dim)
+            + (SIGMA * torch.eye(reduced_gm.dim) if train_cov else 0.0)
         )
         .detach()
         .requires_grad_(train_cov)
@@ -916,6 +982,20 @@ def run_training_without_roll(
     penalty_updater = _make_penalty_updater(config)
     snapshot_steps = set(config.snapshot_steps or ())
     snapshots: dict[int, dict] = {}
+    # Every series `_record_state` appends to, bundled once for the loop below.
+    record = {
+        "energy": energy,
+        "reference": reference,
+        "cmp": cmp,
+        "best": best,
+        "divergence": divergence_history,
+        "normalized": normalized_history,
+        "mean_distances": mean_distance_history,
+        "cov_distances": cov_distance_history,
+        "augmented": augmented_loss_history,
+        "constraints": constraint_history,
+        "penalties": penalty_history,
+    }
 
     def closure() -> torch.Tensor:
         """Re-evaluate the primal Lagrangian and its gradient at the current ``x``.
@@ -946,6 +1026,13 @@ def run_training_without_roll(
     for step in range(config.n_steps):
         if step in snapshot_steps:
             snapshots[step] = extract_gm_params(reduced_gm)
+        reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+            -1, -2
+        )
+        with torch.no_grad():
+            _record_state(reduced_gm, target_gm, loss_fn, config, **record)
+        if _last_step(step, divergence_history, config, rel_tol):
+            break
         # --- Primal phase: \lambda fixed, LBFGS (partially) minimises L_primal over x. ---
         # The primal objective shifts whenever \lambda is updated, so the (s, y) curvature
         # pairs from the previous outer step approximate a stale Hessian — reset them.
@@ -968,36 +1055,10 @@ def run_training_without_roll(
             for multiplier in cmp.multipliers():
                 multiplier.post_step_()
 
-        assert cmp_state.loss is not None
-        augmented_loss_history.append(cmp_state.loss.item())
-        with torch.no_grad():
-            raw = loss_fn(reduced_gm, target_gm).item()
-            divergence_history.append(raw)
-            normalized_history.append(dimensionless(loss_fn, raw, energy))
-            _record_moment_distances(
-                reduced_gm, reference, mean_distance_history, cov_distance_history
-            )
-            _record_violations(
-                reduced_gm,
-                target_gm,
-                config.hard_constraints,
-                config.soft_constraints,
-                constraint_history,
-            )
-            _keep_best(best, config, reduced_gm, divergence_history, constraint_history)
-            # Record \rho *before* growing it, so the series shows the value that was
-            # actually in force during this step.
-            _record_penalties(cmp, penalty_history)
         # \rho is grown last, after the primal and dual steps, so the next outer step
         # minimises a more strongly penalised Lagrangian.
         if penalty_updater is not None:
             penalty_updater.step(cmp_state.observed_constraints)
-        # LBFGS reaches a bit-exact fixed point in a handful of outer steps, so a
-        # flat divergence window is a reliable stop signal. The dual phase may still
-        # be nudging the multipliers here — the break watches the divergence only,
-        # as in ``run_training``.
-        if _should_stop(divergence_history, config, rel_tol):
-            break
 
     steps_run = len(divergence_history)
     for series in (
@@ -1079,7 +1140,7 @@ def run_training_softmax_without_roll(
     lower_cholesky_raw = (
         (
             torch.linalg.cholesky(reduced_gm.covariances)
-            + SIGMA * torch.eye(reduced_gm.dim)
+            + (SIGMA * torch.eye(reduced_gm.dim) if train_cov else 0.0)
         )
         .detach()
         .requires_grad_(train_cov)
@@ -1129,6 +1190,20 @@ def run_training_softmax_without_roll(
     penalty_updater = _make_penalty_updater(config)
     snapshot_steps = set(config.snapshot_steps or ())
     snapshots: dict[int, dict] = {}
+    # Every series `_record_state` appends to, bundled once for the loop below.
+    record = {
+        "energy": energy,
+        "reference": reference,
+        "cmp": cmp,
+        "best": best,
+        "divergence": divergence_history,
+        "normalized": normalized_history,
+        "mean_distances": mean_distance_history,
+        "cov_distances": cov_distance_history,
+        "augmented": augmented_loss_history,
+        "constraints": constraint_history,
+        "penalties": penalty_history,
+    }
 
     def closure() -> torch.Tensor:
         """Re-evaluate the primal Lagrangian and its gradient at the current ``x``.
@@ -1161,6 +1236,14 @@ def run_training_softmax_without_roll(
     for step in range(config.n_steps):
         if step in snapshot_steps:
             snapshots[step] = extract_gm_params(reduced_gm)
+        reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+            -1, -2
+        )
+        reduced_gm.weights = smax_reduced(weights_raw)
+        with torch.no_grad():
+            _record_state(reduced_gm, target_gm, loss_fn, config, **record)
+        if _last_step(step, divergence_history, config, rel_tol):
+            break
         # --- Primal phase: \lambda fixed, LBFGS (partially) minimises L_primal over x. ---
         # The primal objective shifts whenever \lambda is updated, so the (s, y) curvature
         # pairs from the previous outer step approximate a stale Hessian — reset them.
@@ -1184,36 +1267,10 @@ def run_training_softmax_without_roll(
             for multiplier in cmp.multipliers():
                 multiplier.post_step_()
 
-        assert cmp_state.loss is not None
-        augmented_loss_history.append(cmp_state.loss.item())
-        with torch.no_grad():
-            raw = loss_fn(reduced_gm, target_gm).item()
-            divergence_history.append(raw)
-            normalized_history.append(dimensionless(loss_fn, raw, energy))
-            _record_moment_distances(
-                reduced_gm, reference, mean_distance_history, cov_distance_history
-            )
-            _record_violations(
-                reduced_gm,
-                target_gm,
-                config.hard_constraints,
-                config.soft_constraints,
-                constraint_history,
-            )
-            _keep_best(best, config, reduced_gm, divergence_history, constraint_history)
-            # Record \rho *before* growing it, so the series shows the value that was
-            # actually in force during this step.
-            _record_penalties(cmp, penalty_history)
         # \rho is grown last, after the primal and dual steps, so the next outer step
         # minimises a more strongly penalised Lagrangian.
         if penalty_updater is not None:
             penalty_updater.step(cmp_state.observed_constraints)
-        # LBFGS reaches a bit-exact fixed point in a handful of outer steps, so a
-        # flat divergence window is a reliable stop signal. The dual phase may still
-        # be nudging the multipliers here — the break watches the divergence only,
-        # as in ``run_training``.
-        if _should_stop(divergence_history, config, rel_tol):
-            break
 
     steps_run = len(divergence_history)
     for series in (

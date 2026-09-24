@@ -17,7 +17,9 @@ experiment's ``trainable``: the **non-convex** problem optimises weights, means 
 covariances, while the **convex** one freezes the components (``trainable:
 [weights]``) and leaves a QP on the simplex. Both minimise the *divergence* — that is
 the quantity the training loops exist to minimise, and it stays the objective
-regardless of what is being optimised. The convex problem's exact optimum
+regardless of what is being optimised. A base with soft constraints adds their final
+penalties at the base's ``lambda`` (:func:`search_objective`). The convex problem's
+exact optimum
 (``src.reduction.weights``, via ``src.run_convex_weights``) is a reference to compare
 a finished run against afterwards, not a target to tune toward: it is itself the
 output of an SLSQP solve, so training against it would be fitting one numerical
@@ -49,7 +51,6 @@ Two properties both drivers rely on:
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from operator import itemgetter
 from pathlib import Path
 
 import yaml
@@ -81,10 +82,13 @@ __all__ = [
     "resolve_params",
     "rows_for_trial",
     "run_one_trial",
+    "penalised",
     "score_rows",
+    "search_objective",
     "searched_columns",
     "select_trial",
     "soft_names",
+    "soft_weights",
     "trial_spec",
     "with_lambdas",
     "write_best_params",
@@ -174,16 +178,40 @@ class SearchSpec:
         )
 
 
+def _components(entry: dict, experiments: dict[str, ExperimentSpec]) -> dict:
+    """``k_target``/``k_reduced`` for one manifest entry, resolved in layers.
+
+    The search's own value wins; otherwise the base experiment's target generator's
+    ``k`` (for ``k_target``) or init generator's ``k`` (for ``k_reduced``); otherwise
+    the default. A CLI ``--k-*`` is assigned after loading, so it sits on top.
+    """
+    base = experiments.get(entry.get("base"))
+    target_gen = base.target_generator if base else None
+    init_gen = base.init_generator if base else None
+    return {
+        "k_target": entry.get("k_target")
+        or (target_gen.k if target_gen else None)
+        or DEFAULT_K_TARGET,
+        "k_reduced": entry.get("k_reduced")
+        or (init_gen.k if init_gen else None)
+        or DEFAULT_K_REDUCED,
+    }
+
+
 def load_searches(path: Path = MANIFEST_PATH) -> dict[str, SearchSpec]:
     """Parse the search manifest into ``{name: SearchSpec}``.
 
     Top-level keys starting with ``_`` are not searches: they are YAML anchor blocks,
     which is how several searches declare *one* shared axis space (``<<: *name``)
     rather than repeating it and drifting apart.
+
+    Component counts are resolved here (:func:`_components`), so every reader sees
+    plain ints.
     """
     raw = yaml.safe_load(path.read_text()) or {}
+    experiments = load_experiments()
     return {
-        name: SearchSpec(name=name, **entry)
+        name: SearchSpec(name=name, **{**entry, **_components(entry, experiments)})
         for name, entry in raw.items()
         if not name.startswith("_")
     }
@@ -475,11 +503,49 @@ def run_one_trial(
 # ---------------------------------------------------------------------------
 
 
-def score_rows(rows: list[dict], tolerance: float, **extra) -> list[dict]:
+def soft_weights(base: ExperimentSpec) -> dict[str, float]:
+    """Each soft constraint's ``lambda`` in the base experiment -- the objective's weights."""
+    return {
+        name: float(entry.get("lambda", 1.0))
+        for name, entry in base.constraints.items()
+        if entry["kind"] == "soft"
+    }
+
+
+def penalised(divergence: float, soft: dict[str, float], base: ExperimentSpec) -> float:
+    r"""``divergence + \sum_i \lambda_i P_i`` over the base's soft constraints.
+
+    ``soft`` maps each soft constraint to its raw penalty ``P_i``. Each ``\lambda_i`` is
+    the *base experiment's*, not the trial's: a trial that searched ``lambda`` would
+    otherwise lower its own score just by shrinking its penalty weight. With no soft
+    constraint this is the bare divergence.
+    """
+    return divergence + sum(w * soft[name] for name, w in soft_weights(base).items())
+
+
+def search_objective(row: dict, base: ExperimentSpec) -> float:
+    """The search objective of a finished trial row: :func:`penalised` at its last step."""
+    soft = {
+        c["name"]: c["values"][-1]
+        for c in row["constraints"]
+        if c["kind"] == "soft" and c["values"]
+    }
+    return penalised(row["final_divergence"], soft, base)
+
+
+def _objective(row: dict) -> float:
+    """A row's ``objective``, or its ``final_divergence`` when it was never scored."""
+    value = row.get("objective")
+    return row["final_divergence"] if value is None else value
+
+
+def score_rows(
+    rows: list[dict], tolerance: float, base: ExperimentSpec, **extra
+) -> list[dict]:
     """Fill the scored block of finished trial rows, in place; returns ``rows``.
 
-    ``objective`` is the final divergence -- the quantity the training loops exist to
-    minimise, whatever the base experiment freezes -- and ``feasible`` applies
+    ``objective`` is :func:`search_objective` -- the final divergence plus the final
+    soft penalties at the base's ``lambda`` -- and ``feasible`` applies
     :py:func:`hard_violations` at ``tolerance``. Both drivers call this, so a grid
     Parquet carries feasibility as data instead of making every reader recompute it,
     and the two files answer "which trial won" the same way.
@@ -492,7 +558,7 @@ def score_rows(rows: list[dict], tolerance: float, **extra) -> list[dict]:
         if unknown:
             raise KeyError(f"score_rows: unknown column(s) {unknown}")
         scored = not row["failed"] and row.get("final_divergence") is not None
-        row["objective"] = row["final_divergence"] if scored else None
+        row["objective"] = search_objective(row, base) if scored else None
         row["feasible"] = (
             all(v <= 0 for v in hard_violations(row, tolerance)) if scored else False
         )
@@ -506,9 +572,11 @@ def rank_trials(
 ) -> tuple[list[tuple[dict, str]], float]:
     """Every scored row of one cell in preference order, plus the cell's best violation.
 
-    Feasible rows first, each group sorted by ``final_divergence`` -- so the head of the
-    list is the trial to prefer and the tail is what to fall back on when a preferred
-    trial turns out not to be usable. Each row is paired with ``"feasible"`` or
+    Feasible rows first, sorted by ``objective``; then infeasible rows, least-violating
+    first (``objective`` breaks ties) -- the rule :func:`src.training.best_key` applies
+    to iterates, so an infeasible trial cannot win by abandoning the constraints. The
+    head of the list is the trial to prefer and the tail is what to fall back on when a
+    preferred trial turns out not to be usable. Each row is paired with ``"feasible"`` or
     ``"infeasible"`` so the choice is recorded rather than assumed.
 
     The second return value is the cell's smallest max-violation, worth reporting when
@@ -531,19 +599,22 @@ def rank_trials(
         )
         bucket.append(row)
 
-    by_divergence = itemgetter("final_divergence")
-    worst = min(
-        max(hard_violations(r, tolerance), default=0.0) + tolerance for r in scored
-    )
+    def violation(row: dict) -> float:
+        return max(hard_violations(row, tolerance), default=0.0) + tolerance
+
+    worst = min(violation(r) for r in scored)
     return (
-        [(r, "feasible") for r in sorted(feasible, key=by_divergence)]
-        + [(r, "infeasible") for r in sorted(infeasible, key=by_divergence)],
+        [(r, "feasible") for r in sorted(feasible, key=_objective)]
+        + [
+            (r, "infeasible")
+            for r in sorted(infeasible, key=lambda r: (violation(r), _objective(r)))
+        ],
         worst,
     )
 
 
 def select_trial(rows: list[dict], tolerance: float) -> tuple[dict, str, float]:
-    """The single best row of one cell: feasible first, then lowest ``final_divergence``."""
+    """The single best row of one cell: :func:`rank_trials`' head."""
     ranked, worst = rank_trials(rows, tolerance)
     row, selected_by = ranked[0]
     return row, selected_by, (0.0 if selected_by == "feasible" else worst)
@@ -558,7 +629,8 @@ _BEST_HEADER = """\
 # next to its Parquet, so a tuned configuration survives in a file rather than in
 # terminal scrollback.
 #
-# Selection is feasible first, then lowest final_divergence
+# Selection is feasible first, then lowest objective (the final divergence plus any
+# soft penalties at the base's lambda); with nothing feasible, least-violating first
 # (src.search_core.rank_trials); `src.refine` replays the same trial, so this file
 # and a refinement never disagree about which one won. A cell where nothing scored
 # is omitted, and `selected_by: infeasible` means no trial met the tolerance -- a
@@ -606,6 +678,7 @@ def best_params_report(
             "loss_fn": short,
             "trial_id": row["trial_id"],
             "selected_by": selected_by,
+            "objective": _plain(_objective(row)),
             "final_divergence": _plain(row["final_divergence"]),
             "max_violation": _plain(
                 max(hard_violations(row, tolerance), default=-tolerance) + tolerance

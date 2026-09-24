@@ -6,8 +6,8 @@ constraints. Judged by divergence, information-theoretic measures, and conservat
 of central moments. Two independent families:
 
 - **gradient** — `src/training.py`, declared in `experiments.yaml`, run by `src/run.py`.
-- **classical merge** — `src/reduction/` (GMRC, COWA; Crouse et al., FUSION 2011).
-  One-shot, no `TrainingConfig`, outside the manifests.
+- **classical merge** — `src/reduction/` (Runnalls, GMRC, COWA; Crouse et al., FUSION
+  2011). One-shot, no `TrainingConfig`, outside the manifests.
 
 Sibling dependency `gmtorch` (`../gmtorch/`, editable) supplies `GaussianMixture`,
 the divergences, `GmOptimizer`, and the constraint specs.
@@ -33,11 +33,10 @@ uv run python -m src.run hard_moments --n-steps 3 --n-inits 1     # smoke run
 uv run python src/plot_training_results.py
 uv run python -m src.grid_search   lbfgs_moments_tuning --dry-run  # axes + trial count
 uv run python -m src.optuna_search penalty_schedule_optuna --n-trials 40
-uv run python -m src.refine        penalty_schedule_optuna   # warm-start the winner
+uv run python -m src.refine        penalty_schedule_optuna   # re-run the winner
 ```
 
-All four drivers share `--list`/`--dry-run` and the budget overrides (`--n-steps`,
-`--n-inits`, `--dims`, ...); see `--help`.
+The drivers share `--list`/`--dry-run` and the budget overrides; see `--help`.
 
 ## Conventions
 
@@ -53,19 +52,14 @@ All four drivers share `--list`/`--dry-run` and the budget overrides (`--n-steps
 
 ## Where things are
 
-Filenames cover the rest; these don't explain themselves.
-
 | Path | Role |
 | --- | --- |
 | `experiments.yaml` / `generators.yaml` / `search.yaml` / `warm_start.yaml` | the four manifests; a `search.yaml` key starting with `_` is a YAML anchor, not a search |
-| `dirs.json` | authoritative list of *method* subdirs |
-| `src/run.py` | experiment CLI; **sole source of `k_target` / `k_reduced`** |
 | `src/utils.py` | `run_grid` (sweep + average over inits), standard grid plots |
-| `src/experiments.py` / `src/generators.py` | manifest → objects; the vocabularies |
 | `src/results_io.py` | the row schema — every driver's sole writer |
 | `src/search_core.py` | shared search logic; neither driver imports the other |
+| `src/run_classical.py` | Crouse benchmark of a refinement, called by `src.refine`; own schema, ISE only |
 | `src/run_convex_weights.py` | exact optimum of the weights-only problem — **reference, not training** |
-| `src/reduction/params.py` | raw-tensor ↔ `GaussianMixture` boundary |
 | `notebooks/` | scratch; not thesis output, but the only place the divergences are seen in action |
 
 ## Invariants
@@ -74,59 +68,55 @@ Not obvious from any single file, and they break quietly.
 
 **Training**
 
-- Loops optimise the reduced GM in place; covariances as `\Sigma = L L^T`.
+- Loops optimise the reduced GM in place, covariances as `\Sigma = L L^T`; `SIGMA`
+  jitter goes on `L` only when the covariances are trainable.
+- Every loop records through `training._record_state`, *before* its update: index 0
+  is the untrained start (never a best-iterate candidate) and no update follows the
+  last record, so `finals` is the last recorded state — `n_steps - 1` updates.
 - Optimiser parameters are filtered on `requires_grad`, so
   `set_trainable(gm, ["weights"])` is the *entire* mechanism behind the convex
-  weights-only runs — same loops, no separate path.
-- Loops early-stop on a divergence plateau, then right-pad histories back to
-  `n_steps` so runs still stack. `steps_run` is captured *before* padding.
-- `run_training_unrolled` rejects the augmented formulation, so it has no ρ.
-- A `warm_start` reduces the *target* at run time, never persisted. It forces one
-  initialisation (`n_inits` is a random-start concept); `init_gen` stays the cold
-  draw, recorded at step 0 but never trained.
+  weights-only runs.
+- Early stops right-pad histories back to `n_steps` so runs stack; `steps_run` is
+  captured before padding.
+- A `warm_start` reduces the target at run time and forces one initialisation;
+  `init_gen` stays the cold draw, recorded but never trained.
 
 **Results**
 
-- One row schema for all four drivers, built only by `results_io.result_row`: a run
-  is a one-trial search, a search is more rows, a refinement fills the provenance
-  block. What a driver lacks is null, never absent, so the files stack; an unknown
-  column raises at the writer. Only `lambda_<name>` varies — one per soft constraint.
-- `search_core.rank_trials` is the *only* "which trial won" rule: `src.refine`
-  replays its head and `.best.yaml` records it, so they cannot disagree.
-
-**`src/reduction/`**
-
-- Internals pass raw `(weights, means, covariances)`. The `GaussianMixture`
-  constructor re-validates (`eigvalsh`, sum-to-one) what merge intermediates need
-  not satisfy — build mixtures only at the public boundary.
+- One row schema for every driver, built only by `results_io.result_row`: a run is a
+  one-trial search, a refinement fills the provenance block. Missing values are null,
+  never absent; an unknown column raises. Only `lambda_<name>` varies.
+- `src/reduction/` internals pass raw `(weights, means, covariances)`; build a
+  `GaussianMixture` only at the public boundary, since its constructor re-validates
+  what merge intermediates need not satisfy.
 
 **Searches**
 
+- `search_core.rank_trials` is the *only* "which trial won" rule — `src.refine` replays
+  its head, `.best.yaml` records it. Feasible trials by `search_objective` (final
+  divergence plus each soft penalty at the *base's* `lambda`), then infeasible ones
+  least-violating first. `training.best_key` ranks iterates the same way, with
+  `src.refine` passing the base's soft weights.
+- Only **hard** violations go to Optuna's `constraints_func`; report via
+  `best_feasible`, since `study.best_trial` ignores the constraints.
 - `run_grid` seeds the target globally, so trials are paired — except when the
-  generators are themselves an axis, which compares different problems on purpose.
-- `run_one_trial` never re-raises; a bad config returns `failed=True`.
-- Optuna minimises final divergence *always*; only **hard** violations go to
-  `constraints_func` (soft ones are already in the objective). Report via
-  `best_feasible` — `study.best_trial` ignores the constraints.
-- One study per `(dim, loss_fn)` — the divergences sit on different scales.
-- `stagnation_window: 0` means no early stop, keeping trial budgets comparable.
-- `src.refine` re-runs the winner from step 0 on the same target and inits (read
-  from the row, not the manifest), so its first `n_steps` reproduce the search
-  exactly; `--min-change`/`--stagnation-window` forfeit that prefix.
-
-**Convexity**
-
-- Fixed means and covariances make the problem convex with an exact optimum: a
-  simplex QP for `l2`, the homogenised QP for `cs`; JR2 admits neither. Unique only
-  when `H_1 \succ 0`, hence `h1_cond` / `h1_eigmin`.
+  generators are themselves an axis.
+- `k_target` / `k_reduced` resolve in `load_searches`: the search's own, else the
+  base generators' `k`, else the default.
+- `jr2` stays in `LOSS_FNS` so old results load, but no manifest trains on it: it can
+  go negative, so its minimum is not the target.
+- `src.refine` re-runs the winner from step 0 on the same target and inits (read from
+  the row, not the manifest), so its first `n_steps` reproduce the search;
+  `--min-change`/`--stagnation-window` forfeit that prefix. `src.run_classical` reads
+  the target from the refine row too, never regenerating it.
 
 ## Data layout
 
-Under `data/`. Runs go to `k<target>_to_k<reduced>/<method>/<target_gen>/`, where
-`<method>` comes from `dirs.json` and the `<target_gen>` level appears only when the
-experiment names a generator — so no two runs overwrite each other. Searches and
-refinements keep their own top level (`grid_search/`, `optuna_search/`, `refine/`),
-each Parquet beside a `<stem>.best.yaml` giving the winning config per cell.
+Under `data/`. Runs go to `k<target>_to_k<reduced>/<method>/<target_gen>/` (`<method>`
+from `dirs.json`; the `<target_gen>` level only when a generator is named). Searches
+and refinements have their own top level (`grid_search/`, `optuna_search/`,
+`refine/`), each Parquet beside a `<stem>.best.yaml`; `classical/<stem>.parquet` is
+the benchmark of each refinement.
 
 ## Maintaining this file
 
