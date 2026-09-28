@@ -29,7 +29,7 @@ Schema of one manifest entry::
       subdir: k5_to_k2_lagrangian   # key into dirs.json["experiments"]
       stem: reduction_my_experiment # output file stem
       n_steps: 100
-      loss_fns: [l2, cs]            # keys into LOSS_FNS
+      loss_fns: [l2, cs, nise]      # keys into LOSS_FNS
       solver: adam                  # adam | lbfgs
       augmented: false              # use_augmented_lagrangian
       lr_primal: 0.001              # optional, default 1e-3
@@ -81,6 +81,7 @@ from gmtorch.optimizer import (
 )
 
 from src.generators import GeneratorSpec, load_generators
+from src.reduction.ise import nise_divergence
 from src.warm_starts import WarmStartSpec, load_warm_starts
 from src.training import (
     TRAINABLE_PARAMS,
@@ -113,6 +114,9 @@ LOSS_FNS: dict[str, Callable] = {
     # Kept so results that recorded it still load; no manifest names it.
     "jr2": jr2_divergence,
     "cs": cs_divergence,
+    # The ISE over the mixtures' joint energy: dimensionless, so it does not shrink
+    # with ``dim`` the way the raw ``l2`` does.
+    "nise": nise_divergence,
 }
 
 # The Parquet ``loss_fn`` column stores ``loss_fn.__name__`` ("l2_divergence"),

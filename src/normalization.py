@@ -17,13 +17,18 @@ with the **target** ``p`` as the reference:
 ``cs``
     ``1 - \cos\theta = 1 - j_{pq} / \sqrt{j_p j_q}``, in ``[0, 1]``, where
     ``\theta`` is the angle between ``p`` and ``q`` in the L2 space.
+``nise``
+    ``\|p - q\|^2 / (\|p\|^2 + \|q\|^2)``, in ``[0, 1]``. Already dimensionless, so
+    the raw value is returned as is.
 
-Both are ``0`` when ``q = p``, and both reach ``1`` at a worst case — though not
-the same one. ``l2`` hits ``1`` when the error is as large as the target itself,
+All three are ``0`` when ``q = p``, and all reach ``1`` at a worst case — though
+not the same one. ``l2`` hits ``1`` when the error is as large as the target itself,
 the canonical case being ``q = 0``: *no better than returning nothing*. It can
 exceed ``1``, which says it is worse than that. ``cs`` hits ``1`` when the two
 mixtures are orthogonal, i.e. share no overlap at all, and cannot exceed it —
-scaling ``q`` does not change an angle, so ``cs`` never sees ``q = 0``.
+scaling ``q`` does not change an angle, so ``cs`` never sees ``q = 0``. ``nise``
+hits ``1`` at the same no-overlap case and cannot exceed it either, since
+``(j_p + j_q) - \mathrm{ISE} = 2 j_{pq} \ge 0``.
 
 ``jr2`` has no dimensionless form, and that is not an omission. The raw order-2
 Jensen-Renyi divergence is unbounded below — quadratic Renyi entropy is not
@@ -32,7 +37,7 @@ unconstrained optimiser walks it to ``-\infty`` — which leaves nothing to divi
 by and no bound to map onto. :func:`dimensionless` reports ``nan`` for it, and
 for any other divergence not listed above.
 
-Nothing here recomputes a divergence. Both forms are recovered from the raw
+Nothing here recomputes a divergence. Each form is recovered from the raw
 value the training loop already has, plus the target's energy, which is constant
 for the whole run:
 
@@ -53,7 +58,7 @@ from collections.abc import Callable
 from gmtorch import GaussianMixture
 from gmtorch.divergences import cs_divergence, l2_divergence
 
-from src.reduction.ise import j_nn_term
+from src.reduction.ise import j_nn_term, nise_divergence
 
 
 def _l2_dimensionless(raw: float, target_energy: float) -> float:
@@ -71,12 +76,18 @@ def _cs_dimensionless(raw: float, target_energy: float | None) -> float:  # noqa
     return 1.0 - math.exp(-0.5 * raw)
 
 
+def _nise_dimensionless(raw: float, target_energy: float | None) -> float:  # noqa: ARG001
+    r"""NISE itself: its denominator ``\|p\|^2 + \|q\|^2`` already divides out the units."""
+    return raw
+
+
 #: Divergences with a dimensionless form, and how to get it from the raw value.
-#: Keyed by the gmtorch function itself, which is what ``experiments.yaml``
+#: Keyed by the divergence function itself, which is what ``experiments.yaml``
 #: resolves to (``src.experiments.LOSS_FNS``).
 DIMENSIONLESS: dict[Callable, Callable[[float, float], float]] = {
     l2_divergence: _l2_dimensionless,
     cs_divergence: _cs_dimensionless,
+    nise_divergence: _nise_dimensionless,
 }
 
 

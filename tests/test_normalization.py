@@ -18,9 +18,10 @@ from gmtorch.divergences import (
 )
 
 from src.normalization import dimensionless, target_energy
+from src.reduction.ise import nise_divergence
 from tests.utils import make_diagonal_gmm
 
-DIMENSIONLESS_LOSS_FNS = [l2_divergence, cs_divergence]
+DIMENSIONLESS_LOSS_FNS = [l2_divergence, cs_divergence, nise_divergence]
 
 
 def _target() -> object:

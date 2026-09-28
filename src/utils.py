@@ -42,6 +42,7 @@ _LOSS_FN_DISPLAY_NAMES: dict[str, str] = {
     "cs_divergence": "Cauchy-Schwarz",
     "jr2_divergence": "Jeffrey-Renyi 2",
     "tb2_divergence": "Total Bregman 2",
+    "nise_divergence": "NISE",
 }
 
 CONSTRAINT_LABELS = {

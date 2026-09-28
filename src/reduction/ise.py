@@ -13,7 +13,9 @@ autograd-friendly — in ``_calc_integral_self_gm_lower_blocked`` (symmetric cas
 
 Likewise the ISE itself, Eq. (8), is ``gmtorch.divergences.l2_divergence``, and
 ``_compute_l2_quadratic_terms(original, reduced)`` already returns exactly
-``(J_NN, J_NL, J_LL)`` of Eq. (15)-(16). NISE, Eq. (17), is one line over it.
+``(J_NN, J_NL, J_LL)`` of Eq. (15)-(16). NISE, Eq. (17), is one line over it:
+:func:`nise_divergence` keeps the graph so it can be trained on, :func:`nise` is the
+detached metric.
 
 The ``*_from_params`` variants exist because the reduction algorithms work on raw
 tensor triples rather than :class:`GaussianMixture` objects — see the module
@@ -81,6 +83,23 @@ def gram(
     )
 
 
+def nise_divergence(
+    p_gmm: GaussianMixture, q_gmm: GaussianMixture, block_size: int = 128
+) -> Tensor:
+    """Normalised ISE, Eq. (17), as a differentiable divergence.
+
+    ``(J_p - 2 J_{pq} + J_q) / (J_p + J_q)``, in ``[0, 1]``: ``0`` at ``q = p``, ``1``
+    when the mixtures do not overlap. Every ``J`` scales as ``x^{-D}``, so the ratio is
+    dimensionless, where the raw ISE shrinks with ``D``.
+
+    Takes gmtorch's divergence signature, so ``experiments.LOSS_FNS`` can register it
+    beside ``l2_divergence``. Symmetric in ``(p, q)``, so the loops' ``(reduced,
+    target)`` order and :func:`nise`'s ``(original, reduced)`` give the same value.
+    """
+    j_p, j_pq, j_q = _compute_l2_quadratic_terms(p_gmm, q_gmm, block_size=block_size)
+    return ((j_p - 2.0 * j_pq + j_q) / (j_p + j_q)).squeeze()
+
+
 def nise(original: GaussianMixture, reduced: GaussianMixture) -> Tensor:
     """Normalised ISE, Eq. (17) — the quality metric the paper reports.
 
@@ -92,11 +111,10 @@ def nise(original: GaussianMixture, reduced: GaussianMixture) -> Tensor:
     comparison stays comparable with Crouse et al.; that one has a denominator
     that does not move during a run. See :func:`src.normalization.dimensionless`.
 
-    Returned detached — this is a reported metric, not a training loss. Use
-    :data:`ise` (i.e. ``l2_divergence``) when a gradient is wanted.
+    Returned detached — this is a reported metric. Use :func:`nise_divergence` when a
+    gradient is wanted.
     """
-    j_nn, j_nl, j_ll = _compute_l2_quadratic_terms(original, reduced)
-    return ((j_nn - 2.0 * j_nl + j_ll) / (j_nn + j_ll)).detach()
+    return nise_divergence(original, reduced).detach()
 
 
 def j_nn_term(weights: Tensor, means: Tensor, covariances: Tensor) -> Tensor:

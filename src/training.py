@@ -339,15 +339,14 @@ def _record_state(  # noqa: PLR0913
     The one recording routine of every loop, so all solvers share one convention:
     index 0 is the untrained start, index ``t`` the state after ``t`` updates, and a
     loop takes no update after its last record, so the mixture it returns is exactly
-    the last state recorded. 
-ho is recorded as the value in force for the update that
-    follows. Called under ``torch.no_grad``.
+    the last state recorded. ``\rho`` is recorded as the value in force for the update
+    that follows. Called under ``torch.no_grad``.
     """
     raw = loss_fn(reduced_gm, target_gm).item()
     divergence.append(raw)
     normalized.append(dimensionless(loss_fn, raw, energy))
-    # Not derivable from `raw` unless the run trains on `l2`, and not from `energy`
-    # either -- its denominator carries the reduced mixture's own energy, so it moves.
+    # Equal to `raw` in a `nise` run. Otherwise not derivable from `raw`, nor from
+    # `energy` -- its denominator carries the reduced mixture's own energy, so it moves.
     nise_values.append(float(nise(target_gm, reduced_gm)))
     _record_moment_distances(reduced_gm, reference, mean_distances, cov_distances)
     _record_violations(

@@ -277,7 +277,7 @@ circle_runalls_warm_start:
   n_steps: 60
   n_inits: 1             # the initialisation is deterministic
   dims: [2]
-  loss_fns: [l2, cs]
+  loss_fns: [l2, cs, nise]
   k_target: 100 
   k_reduced: 10 
   stagnation_window: 0
@@ -311,6 +311,26 @@ circle_runalls_warm_start_lbfgs:
     max_iter:                    {low: 2, high: 6}
     history_size:                {low: 3, high: 8}
 
+# -- circle high-dimensions warm start: 1000 -> 10 --------------------------------------
+circle_runalls_warm_start_high_dimensions:
+  base: circle_runalls_warm_start
+  refine: {max_steps: 2000, min_change: 1.0e-6}
+  sampler: tpe
+  n_trials: 60
+  n_steps: 60
+  n_inits: 1             # the initialisation is deterministic
+  dims: [2]
+  loss_fns: [l2, cs, nise]
+  k_target: 500
+  k_reduced: 10 
+  stagnation_window: 0
+  feasibility_tolerance: 1.0e-3
+  grid:
+    lr_primal:                   {low: 1.0e-4, high: 1.0e-1, log: true}
+    lr_dual:                     {low: 1.0e-5, high: 1.0e-1, log: true}
+    penalty_coefficient:         {low: 0.01, high: 100.0, log: true}
+    penalty_growth_factor:       {low: 1.0, high: 1.3}
+    penalty_violation_tolerance: [1.0e-4, 1.0e-3, 1.0e-2]
 # --- circle, 100 -> 10: the rest of the factorial, and the convex problem ----
 # Same axes as the two warm-start searches above. A plain-Lagrangian base prunes
 # the three penalty axes by itself, so one block serves every variant. A cold or
@@ -354,12 +374,6 @@ circle_runalls_warm_start_lagrangian:
 circle_runalls_warm_start_lagrangian_lbfgs:
   <<: *circle_lbfgs
   base: circle_runalls_warm_start_lagrangian_lbfgs
-  refine: {max_steps: 4000, min_change: 1.0e-6}
-  n_inits: 1             # the initialisation is deterministic
-
-circle_runalls_warm_start_high_dimensions:
-  <<: *circle_adam_low_dimensions
-  base: circle_runalls_warm_start_high_dimensions
   refine: {max_steps: 4000, min_change: 1.0e-6}
   n_inits: 1             # the initialisation is deterministic
 
@@ -439,9 +453,10 @@ circle_soft_moments_lagrangian_lbfgs:
 _sphere_adam_high_dimensions: &circle_adam_high_dimensions
   <<: *circle_adam_low_dimensions
   dims: [3, 4, 5]
+  loss_fns: [nise, cs]
 
 sphere_runalls_warm_start:
   <<: *circle_adam_high_dimensions
   base: sphere_runalls_warm_start
-  refine: {max_steps: 2000, min_change: 1.0e-8}
+  refine: {max_steps: 2000, min_change: 1.0e-6}
   n_inits: 1             # the initialisation is deterministic
