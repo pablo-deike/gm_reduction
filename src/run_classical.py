@@ -176,8 +176,12 @@ def main(argv: list[str] | None = None) -> None:
         width = max(len(n) for n in searches)
         for name, search in searches.items():
             path = SOURCE_DIR / f"{search.stem}.parquet"
-            where = str(path.relative_to(ROOT)) if path.exists() else "(not refined yet)"
-            print(f"  {name:<{width}}  k={search.k_target}->{search.k_reduced}  {where}")
+            where = (
+                str(path.relative_to(ROOT)) if path.exists() else "(not refined yet)"
+            )
+            print(
+                f"  {name:<{width}}  k={search.k_target}->{search.k_reduced}  {where}"
+            )
         return
 
     if args.all:

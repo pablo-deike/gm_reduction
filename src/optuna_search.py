@@ -227,7 +227,9 @@ def _report_best(study: optuna.Study, search: SearchSpec, n_hard: int) -> None:
     if best is None:
 
         def violation(t: optuna.trial.FrozenTrial) -> float:
-            return max(t.user_attrs.get("constraint", [INFEASIBLE] * n_hard), default=0.0)
+            return max(
+                t.user_attrs.get("constraint", [INFEASIBLE] * n_hard), default=0.0
+            )
 
         # Least-violating first, as `src.search_core.rank_trials` ranks them.
         loose = min(completed, key=lambda t: (violation(t), t.value))

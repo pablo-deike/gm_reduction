@@ -430,9 +430,7 @@ def plot_all_constraints_grid(
     """
     sample_history = next(iter(results.values()))
     for name in sample_history.constraint_violations:
-        ylabel = (ylabels or {}).get(name) or CONSTRAINT_LABELS.get(
-            name, name
-        )
+        ylabel = (ylabels or {}).get(name) or CONSTRAINT_LABELS.get(name, name)
         plot_constraint_violation_grid(
             results=results,
             dims=dims,
@@ -443,6 +441,7 @@ def plot_all_constraints_grid(
             output_path=f"{output_prefix}_{name}.png",
             kind=(constraint_kinds or {}).get(name),
         )
+
 
 # ---------------------------------------------------------------------------
 # Unified experiment frames
@@ -580,6 +579,7 @@ def unified_experiments(
 
 ### Manual plotting helpers for the thesis figures, which are not part of the grid-based. Soporting polars dataframes.
 
+
 def plot_loss_history(
     curves: dict,
     name: str,
@@ -605,8 +605,13 @@ def plot_loss_history(
     for constraint_entry in curves["constraints"]:
         cname = constraint_entry["name"]
         curve = constraint_entry["values"]
-        axes[1].plot(curve[1:], label=constraint_labels.get(cname, cname.replace("_", " ").capitalize()))
-    axes[1].set(title="Constraint violation", xlabel="Step", ylabel="Violation", yscale="log")
+        axes[1].plot(
+            curve[1:],
+            label=constraint_labels.get(cname, cname.replace("_", " ").capitalize()),
+        )
+    axes[1].set(
+        title="Constraint violation", xlabel="Step", ylabel="Violation", yscale="log"
+    )
     axes[1].legend()
 
     metrics = {
@@ -621,10 +626,18 @@ def plot_loss_history(
 
     axes[3].plot(curves["mean_mahalanobis"], label="Mean (Mahalanobis)")
     axes[3].plot(curves["cov_riemannian"], label="Covariance (Riemannian)")
-    axes[3].set(title="Moment distance", xlabel="Step", ylabel="Distance to target", yscale="log")
+    axes[3].set(
+        title="Moment distance",
+        xlabel="Step",
+        ylabel="Distance to target",
+        yscale="log",
+    )
     axes[3].legend()
 
-    for axis, series in ((axes[0], [curves["divergence"]]), (axes[2], metrics.values())):
+    for axis, series in (
+        (axes[0], [curves["divergence"]]),
+        (axes[2], metrics.values()),
+    ):
         if broad:
             axis.set_ylim(0, 1.1 * max(max(curve) for curve in series))
         else:

@@ -533,7 +533,10 @@ def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
     run = history.init_histories[best["init"]]
     objective = penalised(
         best["divergence"],
-        {n: run.constraint_violations[n][best["step"]] for n in soft_names(plan["base"])},
+        {
+            n: run.constraint_violations[n][best["step"]]
+            for n in soft_names(plan["base"])
+        },
         plan["base"],
     )
     summary = init_summary(history)
@@ -653,7 +656,9 @@ def run_refine(  # noqa: PLR0913
 
 def report_outcome(row: dict) -> None:
     """One line on what the re-run did and which iterate it kept."""
-    collapsed = [s["init"] for s in row["init_summary"] if s.get("collapsed_at") is not None]
+    collapsed = [
+        s["init"] for s in row["init_summary"] if s.get("collapsed_at") is not None
+    ]
     stop = (
         f"settled after {row['steps_run']} steps"
         if row["converged"]
@@ -848,7 +853,9 @@ def main(argv: list[str] | None = None) -> None:
         # The classical benchmark on the same targets, in its own file and schema.
         print("\n  classical reductions (src.run_classical):")
         classical = classical_rows(rows, search, out)
-        print(f"Saved {len(classical)} rows to {write_classical(classical, search.stem)}")
+        print(
+            f"Saved {len(classical)} rows to {write_classical(classical, search.stem)}"
+        )
 
 
 if __name__ == "__main__":

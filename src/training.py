@@ -362,7 +362,9 @@ def _record_state(  # noqa: PLR0913
     _keep_best(best, config, reduced_gm, divergence, constraints)
 
 
-def _last_step(step: int, divergence: list[float], config: "TrainingConfig", rel_tol: float) -> bool:
+def _last_step(
+    step: int, divergence: list[float], config: "TrainingConfig", rel_tol: float
+) -> bool:
     """True when the state just recorded is the run's last: the budget is spent or the
     divergence has settled. Checked *before* the update, so none follows the last record."""
     return step == config.n_steps - 1 or _should_stop(divergence, config, rel_tol)
@@ -698,7 +700,9 @@ def run_training(
                 cmp.dual_parameters(), lr=config.lr_dual, maximize=True
             )
             constrained_optimizer = cooper.optim.SimultaneousOptimizer(
-                primal_optimizers=primal_optimizer, dual_optimizers=dual_optimizer, cmp=cmp
+                primal_optimizers=primal_optimizer,
+                dual_optimizers=dual_optimizer,
+                cmp=cmp,
             )
             for step in range(config.n_steps):
                 if step in snapshot_steps:
@@ -706,8 +710,8 @@ def run_training(
                 constrained_optimizer.zero_grad()
                 # Reconnect the loss to the trainable Cholesky factor: rebuild the
                 # covariances from L each step so grads flow loss -> covariances -> L.
-                reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-                    -1, -2
+                reduced_gm.covariances = (
+                    lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
                 )
                 with torch.no_grad():
                     _record_state(reduced_gm, target_gm, loss_fn, config, **record)
@@ -730,8 +734,8 @@ def run_training(
                 primal_optimizer.zero_grad()
                 # Reconnect the loss to the trainable Cholesky factor: rebuild the
                 # covariances from L each step so grads flow loss -> covariances -> L.
-                reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-                    -1, -2
+                reduced_gm.covariances = (
+                    lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
                 )
                 with torch.no_grad():
                     _record_state(reduced_gm, target_gm, loss_fn, config, **record)
@@ -916,8 +920,8 @@ def run_training_unrolled(
                 dual_optimizer.zero_grad(set_to_none=True)
             # Reconnect the loss to the trainable Cholesky factor: rebuild the
             # covariances from L each step so grads flow loss -> covariances -> L.
-            prediction_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-                -1, -2
+            prediction_gm.covariances = (
+                lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
             )
             with torch.no_grad():
                 _record_state(prediction_gm, target_gm, loss_fn, config, **record)
@@ -960,7 +964,10 @@ def run_training_unrolled(
                     for name, multiplier in multipliers.items():
                         # `constraint_type` is Cooper's enum (it reaches us through the
                         # gmtorch spec); comparing its name keeps this loop Cooper-free.
-                        if config.hard_constraints[name].constraint_type.name == INEQUALITY:
+                        if (
+                            config.hard_constraints[name].constraint_type.name
+                            == INEQUALITY
+                        ):
                             # Inequality multipliers must stay non-negative; equality
                             # multipliers are free.
                             multiplier.clamp_(min=0.0)

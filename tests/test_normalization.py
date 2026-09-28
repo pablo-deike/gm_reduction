@@ -80,7 +80,9 @@ def test_cs_matches_one_minus_the_cosine() -> None:
     j_p, j_pq, j_q = _compute_l2_quadratic_terms(target, reduced)
     cosine = j_pq.item() / math.sqrt(j_p.item() * j_q.item())
 
-    assert _value(cs_divergence, target, reduced) == pytest.approx(1.0 - cosine, rel=1e-5)
+    assert _value(cs_divergence, target, reduced) == pytest.approx(
+        1.0 - cosine, rel=1e-5
+    )
 
 
 def test_l2_matches_ise_over_the_target_energy() -> None:
@@ -108,11 +110,11 @@ def test_dimensionless_survives_rescaling_the_space(loss_fn) -> None:
     scale = 3.0
     target, reduced = _target(), _reduced()
     big_target = make_diagonal_gmm(
-        [0.4, 0.6], [[-1.0 * scale], [1.5 * scale]], [[0.5 * scale**2], [1.2 * scale**2]]
+        [0.4, 0.6],
+        [[-1.0 * scale], [1.5 * scale]],
+        [[0.5 * scale**2], [1.2 * scale**2]],
     )
-    big_reduced = make_diagonal_gmm(
-        [1.0], [[0.25 * scale]], [[2.0 * scale**2]]
-    )
+    big_reduced = make_diagonal_gmm([1.0], [[0.25 * scale]], [[2.0 * scale**2]])
 
     assert _value(loss_fn, target, reduced) == pytest.approx(
         _value(loss_fn, big_target, big_reduced), rel=1e-4
@@ -139,9 +141,7 @@ def test_target_energy_ignores_the_reduced_mixture() -> None:
     """The reference depends only on the target, which is why it is cached per run."""
     target = _target()
 
-    assert target_energy(target) == pytest.approx(
-        target_energy(_target()), rel=1e-9
-    )
+    assert target_energy(target) == pytest.approx(target_energy(_target()), rel=1e-9)
     assert target_energy(target) != pytest.approx(target_energy(_reduced()), rel=1e-3)
 
 
