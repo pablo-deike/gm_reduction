@@ -109,8 +109,11 @@ def west_step(
         c_{ij} = -2\,N\{\mu_j; \mu_i, P_j + P_i\}
                  + \sum_{k \in \{i,j\}} N\{\mu_k; \mu_k, 2P_k\},
 
-    which is read straight off the Gaussian-product matrix of Eq. (12): its
-    off-diagonal supplies the cross term and its diagonal the two self terms.
+    which is read straight off the Gaussian-product matrix of Eq. (12): its off-diagonal
+    supplies the cross term and its diagonal the two self terms. No L2 divergence from
+    GMTorch is computed here, because the self terms are constant for a given pair and
+    the cross term is the only one that matters for finding the minimum. Using the full
+    L2 divergence would be wasteful and would require a second Gram computation.
 
     Parameters
     ----------
