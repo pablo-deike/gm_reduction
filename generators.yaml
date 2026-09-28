@@ -15,7 +15,8 @@
 #     p: 2                # ball only: 2 = sphere, .inf = cube, 1 = cross-polytope
 #     vertices: [[..]]    # polytope only: explicit convex hull (any dimension)
 #     regular: {n_vertices: 6}   # polytope only: regular n-gon (2 axes)
-#   fill: boundary        # boundary | interior
+#   fill: boundary        # boundary | interior | surface (uniform on the
+#                         #   sphere / hypercube boundary; p = 2 or .inf only)
 #   spacing: even         # even | random -- `even` is exact on 1-2 active axes,
 #                         #   above that it falls back to random directions
 #   axes: null            # active axes, default all; e.g. [0, 1] = a ring in R^3
@@ -52,6 +53,25 @@ demo_sphere:
   region: {type: ball, radius: 4.0}
   fill: boundary
   spacing: random
+
+# Solid n-ball: means strictly INSIDE, never on the frontier, uniform by volume.
+demo_ball:
+  region: {type: ball, radius: 4.0}
+  fill: interior
+  spacing: random
+  jitter: 0.0
+
+# n-sphere: means exactly ON the frontier, spread uniformly over it.
+sphere_surface:
+  region: {type: ball, radius: 4.0}
+  fill: surface
+  jitter: 0.0
+
+# Hypercube [-4, 4]^n: means exactly ON its faces, spread uniformly over them.
+cube_surface:
+  region: {type: ball, p: .inf, radius: 4.0}
+  fill: surface
+  jitter: 0.0
 
 # p = inf is the hypercube, p = 1 the cross-polytope -- same code, one number.
 demo_cube:

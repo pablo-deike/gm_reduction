@@ -1,36 +1,70 @@
-"""Generator *catalog*: declarative construction of Gaussian mixtures.
+"""Generator catalog: ``generators.yaml`` entries -> ``GaussianMixture`` objects.
 
-This is the "what data exists" layer, the counterpart of ``experiments.py``
-("what experiments exist"). It owns the mapping between the declarative
-``generators.yaml`` and the ``GaussianMixture`` objects the pipelines consume.
+The "what data exists" layer, counterpart of ``experiments.py``. A generator is
+agnostic about the role of its mixture: the same entry can serve as a target or
+as a reduced-GM initialisation.
 
-A generator places ``k`` component means in a geometric region, then draws
-covariances and weights within the configured limits. Every mean is written in
-polar form
+Build recipe
+------------
+``make_gm(name, k=.., dim=.., seed=..)`` draws, for each component ``i``:
 
-    x_i = r_i u_i,      \\|u_i\\|_2 = 1,
+1. mean ``\\mu_i = r_i u_i + \\epsilon_i``, ``\\|u_i\\|_2 = 1``,
+   ``\\epsilon_i \\sim N(0, jitter^2 I)`` (placement below);
+2. covariance ``\\Sigma_i = \\mathrm{diag}(\\sigma_{i1}^2, \\ldots, \\sigma_{iD}^2)``,
+   each ``\\sigma_{ij} \\sim U(std\\_range)`` independently: an axis-aligned
+   ellipsoid, not a sphere, independent of the region and of ``D``;
+3. weight ``w_i \\sim U(weight\\_range)``, normalised so ``\\sum_i w_i = 1``.
 
-so the placement factors into three independent knobs and shapes compose
-instead of multiplying into new Python functions:
+``grid`` replaces all three with a deterministic build (see ``_grid_gm``).
 
-* ``spacing`` gives the directions ``u_i`` (evenly spaced, or random),
-* ``region`` gives the radial (gauge) function ``r^*(u)`` — the distance from
-  the origin to the boundary along ``u``,
-* ``fill`` turns ``r^*(u_i)`` into the radius ``r_i`` (on the boundary, or
-  inside).
+Placement of the means
+----------------------
+``r_i u_i`` factors into three independent knobs:
 
-Both regions have ``r^*`` in closed form, so a new shape is one branch:
+* ``spacing`` -> direction ``u_i``. ``random``: uniform on the unit sphere.
+  ``even``: equal angles, defined on 1 or 2 active axes only; above that it
+  falls back to ``random``.
+* ``region`` -> ``r^*(u)``, the distance from the origin to the boundary along
+  ``u``, in closed form (facets ``a_i^T x \\le b_i``)::
 
-    ball:      r^*(u) = R / \\|u\\|_p
-    polytope:  r^*(u) = \\min_{i:\\, a_i^T u > 0} b_i / (a_i^T u)
+      ball:      r^*(u) = R / \\|u\\|_p
+      polytope:  r^*(u) = \\min_{i:\\, a_i^T u > 0} b_i / (a_i^T u)
 
-for the facets ``a_i^T x \\le b_i``. One exponent ``p`` therefore covers the
-interval (1 axis), the circle (2 axes), the ``n``-sphere, the hypercube
-(``p = \\infty``) and the cross-polytope (``p = 1``).
+  ``p = 2`` gives the interval, circle or ``d``-ball; ``p = \\infty`` the
+  hypercube; ``p = 1`` the cross-polytope.
+* ``fill`` -> radius ``r_i``:
 
-A generator is agnostic about the role of the mixture it builds: the same
-catalog serves target GMs and reduced-GM initialisations, the caller just picks
-a different name for each.
+  - ``boundary``: ``r_i = r^*(u_i)``, means exactly on the frontier;
+  - ``interior``: ``r_i = r^*(u_i)\\, t_i^{1/d}``, ``t_i \\sim U[0, 1)``, means
+    strictly inside, ``r_i < r^*(u_i)``, never on the frontier;
+  - ``surface``: means on the frontier, uniform by area (see ``_surface``).
+    Sphere (``p = 2``) and hypercube (``p = \\infty``) only; ignores
+    ``spacing``. ``boundary`` with ``random`` spacing is the same on the
+    sphere, but on the cube it crowds the means towards the face centres.
+
+``axes`` picks the ``d`` active axes (default all, ``d = D``); the rest stay at
+0, so a circle can be a ring in ``R^3``.
+
+Interior fill is uniform by volume
+----------------------------------
+Equal volumes are equally likely to receive a mean. A ball of radius ``\\rho``
+has volume ``\\propto \\rho^d``, so the fraction of means within ``\\rho`` must
+be ``(\\rho / R)^d``; ``r = R\\, t^{1/d}`` gives exactly that. ``r \\sim U(0, R)``
+would over-populate the centre.
+
+In high ``d`` nearly all the volume, hence nearly all the means, sits near the
+frontier: half lie beyond ``R\\, 2^{-1/d}`` (for ``R = 4``: 2.83 at ``d = 2``,
+3.73 at ``d = 10``). Exact for a ball; in a polytope mildly biased towards the
+centre (exactness would need directions with density ``\\propto r^*(u)^d``).
+
+Caveats
+-------
+* ``jitter`` is added after placement, so means near the frontier can land
+  outside the region; ``jitter: 0`` keeps interior means strictly inside.
+* The region bounds the means only; each component's density extends past the
+  frontier by about its std.
+* ``std_range`` does not scale with ``D``: as ``D`` grows the means spread
+  apart and the components overlap less.
 
 Extension points: a new *shape* is a new ``r^*`` branch in ``Region.support``; a
 new *limit* is a new field on ``GeneratorSpec`` (and a line in the manifest
@@ -65,7 +99,7 @@ from gmtorch._gaussian_mixture import GaussianMixture
 Seed = int | Sequence[int] | None
 
 REGION_TYPES = ("ball", "polytope")
-FILLS = ("boundary", "interior")
+FILLS = ("boundary", "interior", "surface")
 SPACINGS = ("even", "random")
 
 # Above this many active axes "evenly spaced directions" has no elementary
@@ -181,17 +215,15 @@ def _place(
     """``k`` mean positions ``x_i = r_i u_i`` in the region's ``d`` active axes.
 
     ``fill: boundary`` takes ``r_i = r^*(u_i)``; ``fill: interior`` takes
-    ``r_i = r^*(u_i) t_i^{1/d}`` with ``t_i \\sim U(0, 1)``. The exponent
-    ``1/d`` is what makes the radius uniform *by volume* rather than by length —
-    a ``d``-ball of radius ``r`` has volume ``\\propto r^d``, so ``t = (r/r^*)^d``
-    must be uniform. That is exactly uniform inside a ball; inside a polytope it
-    is mildly biased towards the centre, since exact uniformity would need the
-    directions drawn with density ``\\propto r^*(u)^d`` rather than uniformly.
+    ``r_i = r^*(u_i) t_i^{1/d}`` with ``t_i \\sim U[0, 1)``, uniform by volume
+    (see the module docstring).
 
     ``even`` spacing on a single axis is the exception: the ``k`` means are
     spread evenly across the diameter, ``x_i = s_i r^*(\\mathrm{sign}\\, s_i)``
     with ``s_i`` evenly spaced in ``[-1, 1]`` — the classic 1-D row of peaks.
     """
+    if fill == "surface":
+        return _surface(k, d, region, rng)
     if fill == "interior" and spacing == "even" and d == 1:
         fractions = np.linspace(-1.0, 1.0, k)
         signs = np.where(fractions < 0, -1.0, 1.0)[:, None]
@@ -201,6 +233,23 @@ def _place(
     if fill == "interior":
         r = r * rng.uniform(size=k) ** (1.0 / d)
     return u * r[:, None]
+
+
+def _surface(k: int, d: int, region: Region, rng: np.random.Generator) -> np.ndarray:
+    """``k`` points uniform by area on the sphere or hypercube of radius ``R``.
+
+    Sphere: ``x = R u`` with ``u`` uniform on the unit sphere (``_directions``).
+    Hypercube: its ``2d`` faces ``x_j = \\pm R`` have equal area, so pick a face
+    uniformly (an axis ``j`` and a sign), set ``x_j = \\pm R`` and draw every
+    other coordinate from ``U(-R, R)``.
+    """
+    radius = region.radius
+    if region.p == 2:
+        return radius * _directions(k, d, "random", rng)
+    points = rng.uniform(-radius, radius, size=(k, d))
+    face_axes = rng.integers(d, size=k)
+    points[np.arange(k), face_axes] = rng.choice([-radius, radius], size=k)
+    return points
 
 
 # ---------------------------------------------------------------------------
@@ -278,6 +327,12 @@ class GeneratorSpec:
         if self.fill not in FILLS:
             raise ValueError(
                 f"{self.name!r}: fill must be one of {list(FILLS)}, got {self.fill!r}"
+            )
+        if self.fill == "surface" and not (
+            self.region.type == "ball" and self.region.p in (2, np.inf)
+        ):
+            raise ValueError(
+                f"{self.name!r}: fill 'surface' needs a ball with p = 2 or p = .inf"
             )
         if self.spacing not in SPACINGS:
             raise ValueError(

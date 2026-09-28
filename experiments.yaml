@@ -397,10 +397,25 @@ circle_runalls_warm_start:
     first_moment:  {type: first_moment,     kind: hard}
     second_moment: {type: second_moment,    kind: hard}
 
+sphere_runalls_warm_start:
+  title: 'Circular Target from a Runnalls Warm Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented 
+  stem: reduction_circle_runnalls_warm
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: adam 
+  target_gen: demo_sphere 
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [3, 4, 5]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
 # --- circle, 100 -> 10: optimizer x Lagrangian x start ----------------------
-# The two entries above are the augmented, Runnalls-warm-started corner. The rest
-# of the factorial varies one thing each: `augmented: false` is the plain
-# Lagrangian, and dropping `warm_start` trains from the `init_spread` draw.
 
 circle_runalls_warm_start_lagrangian:
   title: 'Circular Target from a Runnalls Warm Start, Plain Lagrangian, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
@@ -437,6 +452,8 @@ circle_runalls_warm_start_lagrangian_lbfgs:
     positive:      {type: weights_positive, kind: hard}
     first_moment:  {type: first_moment,     kind: hard}
     second_moment: {type: second_moment,    kind: hard}
+
+# --- circle, 100 -> 10: cold start ------------------------------------------
 
 circle_cold_start:
   title: 'Circular Target from a Cold Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'

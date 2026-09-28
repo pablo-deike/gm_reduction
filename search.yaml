@@ -327,7 +327,7 @@ _circle_axes_lbfgs: &circle_axes_lbfgs
   max_iter:                    {low: 2, high: 6}
   history_size:                {low: 3, high: 8}
 
-_circle_adam: &circle_adam
+_circle_adam_low_dimensions: &circle_adam_low_dimensions
   sampler: tpe
   n_trials: 60
   n_steps: 60
@@ -341,12 +341,12 @@ _circle_adam: &circle_adam
   grid: *circle_axes
 
 _circle_lbfgs: &circle_lbfgs
-  <<: *circle_adam
+  <<: *circle_adam_low_dimensions
   n_steps: 40
   grid: *circle_axes_lbfgs
 
 circle_runalls_warm_start_lagrangian:
-  <<: *circle_adam
+  <<: *circle_adam_low_dimensions
   base: circle_runalls_warm_start_lagrangian
   refine: {max_steps: 4000, min_change: 1.0e-6}
   n_inits: 1             # the initialisation is deterministic
@@ -357,8 +357,14 @@ circle_runalls_warm_start_lagrangian_lbfgs:
   refine: {max_steps: 4000, min_change: 1.0e-6}
   n_inits: 1             # the initialisation is deterministic
 
+circle_runalls_warm_start_high_dimensions:
+  <<: *circle_adam_low_dimensions
+  base: circle_runalls_warm_start_high_dimensions
+  refine: {max_steps: 4000, min_change: 1.0e-6}
+  n_inits: 1             # the initialisation is deterministic
+
 circle_cold_start:
-  <<: *circle_adam
+  <<: *circle_adam_low_dimensions
   base: circle_cold_start
 
 circle_cold_start_lbfgs:
@@ -366,7 +372,7 @@ circle_cold_start_lbfgs:
   base: circle_cold_start_lbfgs
 
 circle_cold_start_lagrangian:
-  <<: *circle_adam
+  <<: *circle_adam_low_dimensions
   base: circle_cold_start_lagrangian
 
 circle_cold_start_lagrangian_lbfgs:
@@ -374,7 +380,7 @@ circle_cold_start_lagrangian_lbfgs:
   base: circle_cold_start_lagrangian_lbfgs
 
 circle_convex_weights:
-  <<: *circle_adam
+  <<: *circle_adam_low_dimensions
   base: circle_convex_weights
 
 circle_convex_weights_lbfgs:
@@ -382,7 +388,7 @@ circle_convex_weights_lbfgs:
   base: circle_convex_weights_lbfgs
 
 circle_convex_weights_lagrangian:
-  <<: *circle_adam
+  <<: *circle_adam_low_dimensions
   base: circle_convex_weights_lagrangian
 
 circle_convex_weights_lagrangian_lbfgs:
@@ -401,7 +407,7 @@ _circle_soft_axes_lbfgs: &circle_soft_axes_lbfgs
   lambda:                      {low: 0.1, high: 10.0, log: true}
 
 circle_soft_moments:
-  <<: *circle_adam
+  <<: *circle_adam_low_dimensions
   refine: {max_steps: 4000, min_change: 1.0e-6}
   base: circle_soft_moments
   n_inits: 1             # the initialisation is deterministic
@@ -415,7 +421,7 @@ circle_soft_moments_lbfgs:
   grid: *circle_soft_axes_lbfgs
 
 circle_soft_moments_lagrangian:
-  <<: *circle_adam
+  <<: *circle_adam_low_dimensions
   refine: {max_steps: 4000, min_change: 1.0e-6}
   base: circle_soft_moments_lagrangian
   n_inits: 1             # the initialisation is deterministic
@@ -427,3 +433,15 @@ circle_soft_moments_lagrangian_lbfgs:
   base: circle_soft_moments_lagrangian_lbfgs
   n_inits: 1             # the initialisation is deterministic
   grid: *circle_soft_axes_lbfgs
+
+# --- sphere, 100 -> 10: high dimensions ---------------------------------------
+
+_sphere_adam_high_dimensions: &circle_adam_high_dimensions
+  <<: *circle_adam_low_dimensions
+  dims: [3, 4, 5]
+
+sphere_runalls_warm_start:
+  <<: *circle_adam_high_dimensions
+  base: sphere_runalls_warm_start
+  refine: {max_steps: 2000, min_change: 1.0e-8}
+  n_inits: 1             # the initialisation is deterministic

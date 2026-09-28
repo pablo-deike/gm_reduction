@@ -1,6 +1,18 @@
-"""Shared utilities for running and plotting training experiments."""
+"""Shared utilities for running and plotting training experiments.
 
-from collections.abc import Callable
+Three layers, in the order a notebook meets them:
+
+* :func:`run_grid` and :func:`average_histories` -- running a sweep;
+* :func:`unified_experiments` -- reading finished ones back as *one* frame with one
+  set of column names, so a notebook never re-derives what a run already recorded;
+* :func:`plot_loss_history` and the ``plot_*_grid`` family -- drawing them.
+
+The middle layer is what keeps the notebooks thin: every metric a figure needs is
+already on the Parquet row, so the frame reads it rather than rebuilding mixtures.
+"""
+
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -9,6 +21,7 @@ import torch
 
 from gmtorch._gaussian_mixture import GaussianMixture
 from src import plot_style  # noqa: F401  (registers the thesis font on import)
+from src.experiments import SHORT_LOSS, load_experiments
 from src.generators import GeneratorSpec
 from src.reduction.params import mixture_params, to_mixture
 from src.training import (
@@ -65,6 +78,33 @@ _CONSTRAINT_VIOLATION_FORMULAS: dict[str, dict[str, str]] = {
         "soft": r"$\sum_{j,k}(S_{jk}-S^*_{jk})^2,\quad S=\sum_i w_i(\Sigma_i+\mu_i\mu_i^\top)$",
     },
 }
+
+
+#: The metrics every comparison figure reports, and how to label them. Each is the
+#: value at the iterate a row reports, so a gradient run and a classical merge are read
+#: on one axis. Keyed by the column carrying it in :func:`unified_experiments`, which
+#: mirrors ``src.results_io``: a ``final_`` prefix is the scalar, the bare name the
+#: whole curve.
+METRIC_LABELS: dict[str, str] = {
+    "final_nise": "NISE",
+    "final_normalized_cs": "Normalized Cauchy-Schwarz divergence",
+    "final_mean_mahalanobis": "Mean's Mahalanobis distance",
+    "final_cov_riemannian": "Covariance's Riemannian distance",
+}
+
+#: The dimensionless curves :func:`plot_loss_history` draws, *fixed* -- they do not
+#: change with the divergence a run was trained on, which is the point:
+#: ``normalized_divergence`` is ISE / ``J_NN`` in an ``l2`` run and ``1 - cos(theta)``
+#: in a ``cs`` one, so a panel built on it compares nothing across runs. A run that did
+#: not record one of these leaves it out of its figure rather than substituting.
+HISTORY_METRIC_LABELS: dict[str, str] = {
+    "nise": "NISE",
+    "normalized_cs": r"$CS^{norm}$",
+}
+
+ROOT = Path(__file__).parent.parent
+REFINE_DIR = ROOT / "data" / "refine"
+CLASSICAL_DIR = ROOT / "data" / "classical"
 
 
 def _loss_fn_label(loss_fn: str) -> str:
@@ -403,25 +443,192 @@ def plot_all_constraints_grid(
             kind=(constraint_kinds or {}).get(name),
         )
 
+# ---------------------------------------------------------------------------
+# Unified experiment frames
+# ---------------------------------------------------------------------------
+
+
+def _gradient_row(row: dict, experiments: dict) -> dict:
+    """One refined gradient run, renamed into the shared columns.
+
+    Every value is the one ``src.refine`` wrote: ``final_*`` for the iterate the row
+    reports, the bare names for the whole curve. ``normalized_cs`` is only filled for a
+    ``cs`` run, whose ``normalized_divergence`` *is* ``1 - cos(theta)``; nothing here
+    computes the missing ones for the other losses -- the loops are where a metric gets
+    measured.
+
+    The configuration columns come from the *base* experiment in ``experiments.yaml``:
+    a search varies learning rates and penalty coefficients, never the solver or a
+    constraint's kind, so they describe the run and save every notebook its own table
+    of stems.
+    """
+    reduced = row.get("final_params") or row["finals"][row["best_init"]]
+    loss = SHORT_LOSS[row["loss_fn"]]
+    is_cs = loss == "cs"
+    spec = experiments.get(row.get("base"))
+    kinds = {} if spec is None else spec.constraints
+    return {
+        "stem": row["stem"],
+        "dim": row["dim"],
+        "k_target": row["k_target"],
+        "k_reduced": row["k_reduced"],
+        "family": "gradient",
+        "method": f"gradient ({loss})",
+        "loss": loss,
+        "loss_fn": row["loss_fn"],
+        "iterate": "best" if row.get("final_params") else "last",
+        "solver": None if spec is None else spec.solver,
+        "augmented": None if spec is None else spec.augmented,
+        "start": row.get("warm_start") or "cold",
+        "trainable": ", ".join(row["trainable"]) if row.get("trainable") else "all",
+        "hard": ", ".join(n for n, c in kinds.items() if c["kind"] == "hard") or None,
+        "soft": ", ".join(n for n, c in kinds.items() if c["kind"] == "soft") or None,
+        "final_nise": row.get("final_nise"),
+        "final_normalized_cs": row["final_normalized_divergence"] if is_cs else None,
+        "final_normalized_divergence": row.get("final_normalized_divergence"),
+        "final_mean_mahalanobis": row.get("final_mean_mahalanobis"),
+        "final_cov_riemannian": row.get("final_cov_riemannian"),
+        "final_divergence": row.get("final_divergence"),
+        "steps_run": row.get("steps_run"),
+        "n_inits": row.get("n_inits"),
+        "best_init": row.get("best_init"),
+        "best_step": row.get("best_step"),
+        "feasible": row.get("feasible"),
+        "divergence": row["divergence"],
+        "nise": row.get("nise"),
+        "normalized_cs": row["normalized_divergence"] if is_cs else None,
+        "normalized_divergence": row.get("normalized_divergence"),
+        "mean_mahalanobis": row.get("mean_mahalanobis"),
+        "cov_riemannian": row.get("cov_riemannian"),
+        "augmented_loss": row.get("augmented_loss"),
+        "constraints": row.get("constraints"),
+        "target": row["target"],
+        **{key: reduced[key] for key in ("weights", "means", "covariances")},
+    }
+
+
+def _classical_row(row: dict, target: dict) -> dict:
+    """One classical merge, in the gradient rows' columns.
+
+    ``src.run_classical`` scores in ISE and NISE -- the merges minimise nothing else --
+    and the curve columns stay empty: a merge is one shot, not a trajectory, so a
+    classical row is a bar in a comparison and never a history figure.
+    """
+    return {
+        "stem": row["stem"],
+        "dim": row["dim"],
+        "k_target": row["k_target"],
+        "k_reduced": row["k_reduced"],
+        "family": "classical",
+        "method": row["method"],
+        "iterate": None,
+        "final_nise": row["nise"],
+        "final_mean_mahalanobis": row["mean_mahalanobis"],
+        "final_cov_riemannian": row["cov_riemannian"],
+        "final_divergence": row["ise"],
+        "target": target,
+        **{key: row[key] for key in ("weights", "means", "covariances")},
+    }
+
+
+def unified_experiments(
+    pattern: str | Sequence[str] = "*",
+    *,
+    refine_dir: Path = REFINE_DIR,
+    classical_dir: Path = CLASSICAL_DIR,
+) -> pl.DataFrame:
+    """Every refined run, and every classical benchmark beside it, as one frame.
+
+    One row per ``(stem, dim, method)`` under one set of column names, so the same
+    filter, the same bar chart and the same :func:`plot_loss_history` work on any
+    experiment in any notebook. Nothing is computed: each number is the one its own
+    driver wrote (``src.refine`` for the gradient rows, ``src.run_classical`` for the
+    merges), so a metric a run never recorded is null here rather than re-derived.
+
+    ``pattern`` is a glob over the refinement stems (``"circle_*"``) or an explicit
+    sequence of them. A missing classical file is not an error: that search comes back
+    as its gradient rows alone.
+    """
+    stems = (
+        sorted(path.stem for path in refine_dir.glob(f"{pattern}.parquet"))
+        if isinstance(pattern, str)
+        else list(pattern)
+    )
+    if not stems:
+        raise FileNotFoundError(f"no refinement in {refine_dir} matches {pattern!r}")
+
+    experiments = load_experiments()
+    frames = []
+    for stem in stems:
+        refined = pl.read_parquet(refine_dir / f"{stem}.parquet")
+        targets = {row["dim"]: row["target"] for row in refined.iter_rows(named=True)}
+        rows = [
+            _gradient_row(row, experiments) for row in refined.iter_rows(named=True)
+        ]
+        classical_path = classical_dir / f"{stem}.parquet"
+        if classical_path.exists():
+            classical = pl.read_parquet(classical_path).filter(~pl.col("failed"))
+            rows += [
+                _classical_row(row, targets[row["dim"]])
+                for row in classical.iter_rows(named=True)
+                if row["dim"] in targets
+            ]
+        frames.append(pl.DataFrame(rows, infer_schema_length=None))
+    return pl.concat(frames, how="diagonal_relaxed")
+
+
 ### Manual plotting helpers for the thesis figures, which are not part of the grid-based. Soporting polars dataframes.
 
-def plot_loss_history(curves: dict, name: str, title: str | None = None, constraint_labels: dict = CONSTRAINT_LABELS) -> None:
+def plot_loss_history(
+    curves: dict,
+    name: str,
+    title: str | None = None,
+    constraint_labels: dict = CONSTRAINT_LABELS,
+    broad: bool = False,
+):
+    """The four panels of one run, from a row of :func:`unified_experiments`.
+
+    The dimensionless panel draws :data:`HISTORY_METRIC_LABELS` -- NISE and the
+    normalized Cauchy-Schwarz divergence -- and *only* those, whatever the run
+    minimised, so two figures of two losses can be read against each other. A metric
+    the row does not carry is left out of the panel.
+
+    ``broad`` puts the two divergence panels on a linear axis anchored at zero. A log
+    axis rescales itself to whatever range a curve occupies, so one that falls by a
+    third fills the panel and reads as a collapse.
+    """
     fig, axes = plt.subplots(2, 2, figsize=(12, 8))
     axes = axes.flatten()
     axes[0].plot(curves["divergence"])
-    axes[0].set(title=f"{name} divergence", xlabel="Step", ylabel="Divergence", yscale="log")
+    axes[0].set(title=f"{name} divergence", xlabel="Step", ylabel="Divergence")
     for constraint_entry in curves["constraints"]:
         cname = constraint_entry["name"]
         curve = constraint_entry["values"]
         axes[1].plot(curve[1:], label=constraint_labels.get(cname, cname.replace("_", " ").capitalize()))
     axes[1].set(title="Constraint violation", xlabel="Step", ylabel="Violation", yscale="log")
     axes[1].legend()
-    axes[2].plot(curves["normalized_divergence"])
-    axes[2].set(title=f"Normalized {name} divergence", xlabel="Step", ylabel="Normalized divergence", yscale="log")
+
+    metrics = {
+        label: curves[column]
+        for column, label in HISTORY_METRIC_LABELS.items()
+        if curves.get(column)
+    }
+    for label, curve in metrics.items():
+        axes[2].plot(curve, label=label)
+    axes[2].set(title="Dimensionless divergence", xlabel="Step", ylabel="Value")
+    axes[2].legend()
 
     axes[3].plot(curves["mean_mahalanobis"], label="Mean (Mahalanobis)")
     axes[3].plot(curves["cov_riemannian"], label="Covariance (Riemannian)")
     axes[3].set(title="Moment distance", xlabel="Step", ylabel="Distance to target", yscale="log")
     axes[3].legend()
+
+    for axis, series in ((axes[0], [curves["divergence"]]), (axes[2], metrics.values())):
+        if broad:
+            axis.set_ylim(0, 1.1 * max(max(curve) for curve in series))
+        else:
+            axis.set_yscale("log")
+
     fig.suptitle(title or name)
     fig.tight_layout()
+    return fig
