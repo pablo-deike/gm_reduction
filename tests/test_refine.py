@@ -562,6 +562,7 @@ def stub_history(config, divergence=0.4, best_step=3, best_divergence=0.35):
         normalized_divergence=[0.1] * n,
         mean_mahalanobis=[0.0] * n,
         cov_riemannian=[0.0] * n,
+        nise=[0.1] * n,
         augmented_loss=list(curve),
         steps_run=n,
         constraint_violations={"sum_one": [1e-6] * n, "first_moment": [0.2] * n},
@@ -640,7 +641,7 @@ def test_refined_rows_carry_provenance_on_top_of_the_search_schema(monkeypatch):
     assert row["n_steps"] == 20  # the cap, carried onto the cell
 
 
-def test_all_four_final_columns_describe_the_same_step(monkeypatch):
+def test_every_final_column_describes_the_same_step(monkeypatch):
     """They used to disagree: `final_divergence` was the best iterate while the three
     moment columns fell out of `rows_for_trial` as last-step values."""
     from pathlib import Path
@@ -653,6 +654,7 @@ def test_all_four_final_columns_describe_the_same_step(monkeypatch):
         history.normalized_divergence = [10.0 / (i + 1) for i in range(n)]
         history.mean_mahalanobis = [100.0 / (i + 1) for i in range(n)]
         history.cov_riemannian = [1000.0 / (i + 1) for i in range(n)]
+        history.nise = [10000.0 / (i + 1) for i in range(n)]
         history.best["divergence"] = history.divergence[3]
         history.best["objective"] = history.divergence[3]
         return history
@@ -674,6 +676,7 @@ def test_all_four_final_columns_describe_the_same_step(monkeypatch):
     assert row["final_normalized_divergence"] == pytest.approx(10.0 / (step + 1))
     assert row["final_mean_mahalanobis"] == pytest.approx(100.0 / (step + 1))
     assert row["final_cov_riemannian"] == pytest.approx(1000.0 / (step + 1))
+    assert row["final_nise"] == pytest.approx(10000.0 / (step + 1))
 
 
 def test_final_last_reports_the_last_step_instead(monkeypatch):

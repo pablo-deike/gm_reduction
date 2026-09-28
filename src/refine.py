@@ -44,7 +44,7 @@ therefore scored — feasible first, then lowest divergence (:func:`src.training
 via ``TrainingConfig.feasible_tolerance``) — and ``--final best`` (the default) reports
 that step, with ``best_step`` pointing into the curves and ``best_init`` naming which
 initialisation it came from. ``--final last`` reports the last step of the best-scoring
-run instead; either way all four ``final_*`` columns describe *one* iterate, and
+run instead; either way every ``final_*`` column describes *one* iterate, and
 ``final_from`` records which convention was used.
 
 Because every initialisation is replayed, the row's curves are means over ``n_inits``
@@ -54,7 +54,9 @@ initialisation's own starting and ending divergence and its best iterate, which 
 the spread behind the average is legible.
 
 ``--max-steps`` is a cap; the run also stops once the divergence's window mean moves by
-less than ``--min-change`` (:func:`src.training._divergence_settled`). A search sets
+less than ``--min-change`` (:func:`src.training._divergence_settled`). Both can be
+declared per search in ``search.yaml`` as ``refine: {max_steps, min_change}``; a CLI
+flag overrides the block, and a key it leaves out takes the default. A search sets
 ``stagnation_window: 0`` to keep trial budgets comparable, which a refinement must not
 inherit, so it is not carried over; ``--stagnation-window 0`` restores it.
 
@@ -229,6 +231,7 @@ def trim(history: TrainingHistory) -> None:
         history.normalized_divergence,
         history.mean_mahalanobis,
         history.cov_riemannian,
+        history.nise,
         history.augmented_loss,
         *history.constraint_violations.values(),
         *history.penalty_coefficients.values(),
@@ -397,8 +400,9 @@ def init_summary(history: TrainingHistory) -> list[dict]:
     """Per-initialisation scalars, ordered like ``finals``.
 
     The row's curves are means, and a mean names no run that happened. This keeps each
-    initialisation's own starting and ending divergence and its best iterate, which is
-    what makes a single refined row enough to see the spread behind its average.
+    initialisation's own starting and ending divergence, its NISE, and its best
+    iterate, which is what makes a single refined row enough to see the spread behind
+    its average.
     """
     return [
         {
@@ -406,8 +410,17 @@ def init_summary(history: TrainingHistory) -> list[dict]:
             "initial_divergence": run.divergence[0] if run.divergence else None,
             "final_divergence": run.divergence[-1] if run.divergence else None,
             "steps_run": run.steps_run,
+            # The step a covariance collapsed on (`src.training._roll_back`), or None.
+            "collapsed_at": run.collapsed_at,
             "best_step": best.get("step"),
             "best_divergence": best.get("divergence"),
+            # This initialisation's own NISE, at its last step and at `best_step` --
+            # the row's `nise` curve is the mean over inits, so neither is readable
+            # from it. `best_nise` is the one `final_nise` reports under `--final best`.
+            "final_nise": run.nise[-1] if run.nise else None,
+            "best_nise": run.nise[best["step"]]
+            if run.nise and best.get("step") is not None
+            else None,
             "best_objective": best.get("objective"),
             "best_violation": best.get("violation"),
             "feasible": best.get("feasible"),
@@ -426,7 +439,7 @@ def headline(history: TrainingHistory, final_from: str, base: ExperimentSpec) ->
     is the last step of the best-scoring run instead, which is what the columns meant
     before this was made explicit.
 
-    Whichever is chosen, all four ``final_*`` columns come from *this* step of *this*
+    Whichever is chosen, every ``final_*`` column comes from *this* step of *this*
     run. They used to disagree: ``final_divergence`` was the best iterate while the three
     moment columns fell out as last-step values.
     """
@@ -458,6 +471,7 @@ def headline(history: TrainingHistory, final_from: str, base: ExperimentSpec) ->
         "normalized_divergence": run.normalized_divergence[step]
         if run.normalized_divergence
         else None,
+        "nise": run.nise[step] if run.nise else None,
         "mean_mahalanobis": run.mean_mahalanobis[step]
         if run.mean_mahalanobis
         else None,
@@ -507,7 +521,10 @@ def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
     )
     history = results[(dim, row["loss_fn"])]
     check_target(history, row, tolerance)
-    converged = history.steps_run < spec.n_steps
+    # A collapse stops a run early too, but on a broken state rather than a plateau.
+    converged = history.steps_run < spec.n_steps and not any(
+        run.collapsed_at is not None for run in history.init_histories
+    )
     trim(history)
 
     best = headline(history, plan["final_from"], plan["base"])
@@ -543,13 +560,14 @@ def refine_cell(plan: dict, search: SearchSpec, source: Path) -> list[dict]:
             # `steps_run` (already on the row) is what it actually spent; `converged`
             # says whether it stopped on the plateau or ran out of cap.
             "converged": converged,
-            # All four describe one iterate: init `best_init` at `best_step`.
+            # All of them describe one iterate: init `best_init` at `best_step`.
             "final_from": plan["final_from"],
             "best_init": best["init"],
             "best_step": best["step"],
             "final_params": best["params"],
             "final_divergence": best["divergence"],
             "final_normalized_divergence": best["normalized_divergence"],
+            "final_nise": best["nise"],
             "final_mean_mahalanobis": best["mean_mahalanobis"],
             "final_cov_riemannian": best["cov_riemannian"],
             "best_violation": best["violation"],
@@ -635,9 +653,12 @@ def run_refine(  # noqa: PLR0913
 
 def report_outcome(row: dict) -> None:
     """One line on what the re-run did and which iterate it kept."""
+    collapsed = [s["init"] for s in row["init_summary"] if s.get("collapsed_at") is not None]
     stop = (
         f"settled after {row['steps_run']} steps"
         if row["converged"]
+        else f"inits {collapsed} stopped on a covariance collapse"
+        if collapsed
         else f"ran the full {row['max_steps']} steps"
     )
     kept = "feasible" if row["feasible"] else "least-violating (none feasible)"
@@ -679,10 +700,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-steps",
         type=int,
-        default=DEFAULT_MAX_STEPS,
+        default=None,
         help=(
-            f"Cap on the steps to continue for (default {DEFAULT_MAX_STEPS}); "
-            "a refinement normally stops on the plateau well before this."
+            "Cap on the steps to continue for (default: the search's "
+            f"`refine.max_steps`, else {DEFAULT_MAX_STEPS}); a refinement normally "
+            "stops on the plateau well before this."
         ),
     )
     parser.add_argument(
@@ -698,10 +720,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--min-change",
         type=float,
-        default=DEFAULT_MIN_CHANGE,
+        default=None,
         help=(
             "Converged once the divergence moves by less than this over the window "
-            f"(default {DEFAULT_MIN_CHANGE:g})."
+            f"(default: the search's `refine.min_change`, else {DEFAULT_MIN_CHANGE:g})."
         ),
     )
     parser.add_argument(
@@ -783,16 +805,28 @@ def main(argv: list[str] | None = None) -> None:
         )
         print(f"\n=== {search.name} (base={search.base}) ===")
         print(f"  source: {source}")
+        # CLI flag, else the search's `refine:` block, else the default.
+        max_steps = (
+            args.max_steps
+            if args.max_steps is not None
+            else search.refine.get("max_steps", DEFAULT_MAX_STEPS)
+        )
+        min_change = (
+            args.min_change
+            if args.min_change is not None
+            else search.refine.get("min_change", DEFAULT_MIN_CHANGE)
+        )
         print(f"  feasibility tolerance: {tolerance:g}")
+        print(f"  max steps: {max_steps}  min change: {min_change:g}")
 
         rows = run_refine(
             search,
             base,
             source,
             tolerance=tolerance,
-            max_steps=args.max_steps,
+            max_steps=max_steps,
             stagnation_window=args.stagnation_window,
-            min_change=args.min_change,
+            min_change=min_change,
             final_from=args.final,
             dims=args.dims,
             loss_fns=args.loss_fns,

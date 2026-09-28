@@ -25,12 +25,13 @@ Three blocks make up a row.
         | dim | loss_fn                                   # the cell
         | divergence:            list[f64]                # whole curve in one cell
         | normalized_divergence: list[f64]                # dimensionless; NaN for jr2
+        | nise:                  list[f64]                # ISE / (J_NN + J_LL), any loss
         | mean_mahalanobis:      list[f64]                # overall means, target-whitened
         | cov_riemannian:        list[f64]                # overall covariances, geodesic
         | augmented_loss:        list[f64]
         | constraints:           list[struct{name, kind, values: list[f64]}]
         | penalties:             list[struct{name, values: list[f64]}]   # rho per step
-        | steps_run | final_divergence | final_normalized_divergence
+        | steps_run | final_divergence | final_normalized_divergence | final_nise
         | final_mean_mahalanobis | final_cov_riemannian
         | target:     struct{weights, means, covariances} # GM being reduced
         | inits:      list[struct{...}]                   # step 0, as trained
@@ -158,6 +159,7 @@ def _outcome(history: TrainingHistory | None, constraint_kinds: dict[str, str]) 
         return {
             "divergence": [],
             "normalized_divergence": [],
+            "nise": [],
             "mean_mahalanobis": [],
             "cov_riemannian": [],
             "augmented_loss": [],
@@ -166,6 +168,7 @@ def _outcome(history: TrainingHistory | None, constraint_kinds: dict[str, str]) 
             "steps_run": None,
             "final_divergence": None,
             "final_normalized_divergence": None,
+            "final_nise": None,
             "final_mean_mahalanobis": None,
             "final_cov_riemannian": None,
             "target": None,
@@ -176,6 +179,7 @@ def _outcome(history: TrainingHistory | None, constraint_kinds: dict[str, str]) 
     return {
         "divergence": history.divergence,
         "normalized_divergence": history.normalized_divergence,
+        "nise": history.nise,
         "mean_mahalanobis": history.mean_mahalanobis,
         "cov_riemannian": history.cov_riemannian,
         "augmented_loss": history.augmented_loss,
@@ -190,6 +194,7 @@ def _outcome(history: TrainingHistory | None, constraint_kinds: dict[str, str]) 
         "steps_run": history.steps_run,
         "final_divergence": _last(history.divergence),
         "final_normalized_divergence": _last(history.normalized_divergence),
+        "final_nise": _last(history.nise),
         "final_mean_mahalanobis": _last(history.mean_mahalanobis),
         "final_cov_riemannian": _last(history.cov_riemannian),
         "target": history.target_params,
@@ -351,6 +356,7 @@ def load_results(path: Path, *, trial_id: int | None = None) -> dict:
         (r["dim"], r["loss_fn"]): TrainingHistory(
             divergence=r["divergence"],
             normalized_divergence=r.get("normalized_divergence") or [],
+            nise=r.get("nise") or [],
             mean_mahalanobis=r.get("mean_mahalanobis") or [],
             cov_riemannian=r.get("cov_riemannian") or [],
             augmented_loss=r["augmented_loss"],

@@ -101,6 +101,10 @@ MANIFEST_PATH = ROOT / "search.yaml"
 # enumerates ``ExperimentSpec`` fields, and a result row records them whether or not a
 # search moved any of them.
 
+# The settings a search's `refine:` block may give `src.refine`: the step cap and the
+# convergence tolerance of the re-run.
+REFINE_KEYS = ("max_steps", "min_change")
+
 # Axes that only the augmented Lagrangian's quadratic penalty consumes: the initial
 # \rho and the two knobs of its growth schedule.
 PENALTY_AXES = (
@@ -158,6 +162,9 @@ class SearchSpec:
     sampler: str = "tpe"
     n_trials: int = 40
     feasibility_tolerance: float = 1e-4
+    # How `src.refine` replays this search's winner: any of `REFINE_KEYS`. A key left
+    # out takes refine's default; a CLI flag overrides either.
+    refine: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.stem is None:
@@ -167,6 +174,12 @@ class SearchSpec:
             raise ValueError(
                 f"{self.name!r}: unknown grid axis/axes {sorted(unknown)} "
                 f"(have {sorted((*SPEC_AXES, 'lambda'))})"
+            )
+        unknown = set(self.refine) - set(REFINE_KEYS)
+        if unknown:
+            raise ValueError(
+                f"{self.name!r}: unknown refine setting(s) {sorted(unknown)} "
+                f"(have {sorted(REFINE_KEYS)})"
             )
 
     @property

@@ -271,6 +271,7 @@ grid_quadrant_optuna_lbfgs:
 # Warm starts
 circle_runalls_warm_start:
   base: circle_runalls_warm_start
+  refine: {max_steps: 4000, min_change: 1.0e-6}
   sampler: tpe
   n_trials: 60
   n_steps: 60
@@ -290,6 +291,7 @@ circle_runalls_warm_start:
 
 circle_runalls_warm_start_lbfgs:
   base: circle_runalls_warm_start_lbfgs
+  refine: {max_steps: 4000, min_change: 1.0e-6}
   sampler: tpe
   n_trials: 60
   n_steps: 40
@@ -346,11 +348,13 @@ _circle_lbfgs: &circle_lbfgs
 circle_runalls_warm_start_lagrangian:
   <<: *circle_adam
   base: circle_runalls_warm_start_lagrangian
+  refine: {max_steps: 4000, min_change: 1.0e-6}
   n_inits: 1             # the initialisation is deterministic
 
 circle_runalls_warm_start_lagrangian_lbfgs:
   <<: *circle_lbfgs
   base: circle_runalls_warm_start_lagrangian_lbfgs
+  refine: {max_steps: 4000, min_change: 1.0e-6}
   n_inits: 1             # the initialisation is deterministic
 
 circle_cold_start:
@@ -398,24 +402,28 @@ _circle_soft_axes_lbfgs: &circle_soft_axes_lbfgs
 
 circle_soft_moments:
   <<: *circle_adam
+  refine: {max_steps: 4000, min_change: 1.0e-6}
   base: circle_soft_moments
   n_inits: 1             # the initialisation is deterministic
   grid: *circle_soft_axes
 
 circle_soft_moments_lbfgs:
   <<: *circle_lbfgs
+  refine: {max_steps: 4000, min_change: 1.0e-6}
   base: circle_soft_moments_lbfgs
   n_inits: 1             # the initialisation is deterministic
   grid: *circle_soft_axes_lbfgs
 
 circle_soft_moments_lagrangian:
   <<: *circle_adam
+  refine: {max_steps: 4000, min_change: 1.0e-6}
   base: circle_soft_moments_lagrangian
   n_inits: 1             # the initialisation is deterministic
   grid: *circle_soft_axes
 
 circle_soft_moments_lagrangian_lbfgs:
   <<: *circle_lbfgs
+  refine: {max_steps: 4000, min_change: 1.0e-6}
   base: circle_soft_moments_lagrangian_lbfgs
   n_inits: 1             # the initialisation is deterministic
   grid: *circle_soft_axes_lbfgs

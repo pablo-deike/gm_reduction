@@ -120,6 +120,7 @@ def average_histories(runs: list[TrainingHistory]) -> TrainingHistory:
         ).tolist(),
         mean_mahalanobis=np.mean([r.mean_mahalanobis for r in runs], axis=0).tolist(),
         cov_riemannian=np.mean([r.cov_riemannian for r in runs], axis=0).tolist(),
+        nise=np.mean([r.nise for r in runs], axis=0).tolist(),
         augmented_loss=np.mean([r.augmented_loss for r in runs], axis=0).tolist(),
         steps_run=round(float(np.mean([r.steps_run for r in runs]))),
         constraint_violations={

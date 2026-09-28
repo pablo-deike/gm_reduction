@@ -18,6 +18,7 @@ from gmtorch.optimizer import GmOptimizer, HardConstraintSpec, SoftConstraintSpe
 
 from src.moments import moment_distances, overall_moments, target_reference
 from src.normalization import dimensionless, target_energy
+from src.reduction.ise import nise
 
 # Jitter on a *trainable* Cholesky diagonal. A frozen covariance gets none: freezing
 # means the run keeps exactly the components it was given.
@@ -48,6 +49,17 @@ class TrainingHistory:
         ``NaN`` throughout for a divergence with no dimensionless form
         (``jr2``). Reported only — the loops still optimise and early-stop on
         ``divergence``.
+    nise
+        Normalised ISE at each step (:func:`src.reduction.ise.nise`),
+        ``\mathrm{ISE} / (J_{NN} + J_{LL})``. Recorded whatever the run trains on,
+        which is the point of it: ``normalized_divergence`` is the trained loss made
+        dimensionless and so means a different thing in a ``cs`` run than in an
+        ``l2`` one, while this is the same number for every run and the same one
+        :mod:`src.run_classical` reports for Runnalls, GMRC and COWA — so a gradient
+        curve and a classical merge can be read on one axis. Not the dimensionless
+        ISE of :mod:`src.normalization` either, which divides by ``J_{NN}`` alone;
+        this denominator moves with the reduced mixture. Reported only, like the
+        moment distances.
     augmented_loss
         Total loss including soft-constraint penalties at each step.
     mean_mahalanobis
@@ -73,6 +85,12 @@ class TrainingHistory:
         budget, so a smaller value is the signal that the divergence plateaued early.
         Every loop records the same way (:func:`_record_state`): index 0 is the start,
         and the last recorded state is exactly the mixture in ``all_final_params``.
+    collapsed_at
+        The step whose state could not be evaluated because a covariance collapsed
+        (:func:`_roll_back`), or ``None``. The run stopped there on its last good
+        state, so ``steps_run == collapsed_at`` -- an early stop that is *not* a
+        converged one. Per run only: ``average_histories`` leaves it ``None`` and
+        keeps each run's in ``init_histories``.
     constraint_violations
         Per-step violation magnitude for each named constraint.
         Hard constraints: sum of positive (violated) constraint values.
@@ -127,7 +145,9 @@ class TrainingHistory:
     augmented_loss: list[float]
     mean_mahalanobis: list[float] = field(default_factory=list)
     cov_riemannian: list[float] = field(default_factory=list)
+    nise: list[float] = field(default_factory=list)
     steps_run: int = 0
+    collapsed_at: int | None = None
     constraint_violations: dict[str, list[float]] = field(default_factory=dict)
     penalty_coefficients: dict[str, list[float]] = field(default_factory=dict)
     all_final_params: list[dict] = field(default_factory=list)
@@ -309,6 +329,7 @@ def _record_state(  # noqa: PLR0913
     normalized: list[float],
     mean_distances: list[float],
     cov_distances: list[float],
+    nise_values: list[float],
     augmented: list[float],
     constraints: dict[str, list[float]],
     penalties: dict[str, list[float]],
@@ -325,6 +346,9 @@ ho is recorded as the value in force for the update that
     raw = loss_fn(reduced_gm, target_gm).item()
     divergence.append(raw)
     normalized.append(dimensionless(loss_fn, raw, energy))
+    # Not derivable from `raw` unless the run trains on `l2`, and not from `energy`
+    # either -- its denominator carries the reduced mixture's own energy, so it moves.
+    nise_values.append(float(nise(target_gm, reduced_gm)))
     _record_moment_distances(reduced_gm, reference, mean_distances, cov_distances)
     _record_violations(
         reduced_gm,
@@ -354,6 +378,63 @@ def _right_pad(series: list[float], length: int) -> None:
     """
     if series and len(series) < length:
         series.extend([series[-1]] * (length - len(series)))
+
+
+def _checkpoint(record: dict, params: Sequence[torch.Tensor]) -> dict:
+    """The state just recorded -- how many records exist, and the raw parameters then.
+
+    Taken right after every complete :func:`_record_state`, so :func:`_roll_back` has
+    a state to return to that the histories already describe.
+    """
+    return {
+        "length": len(record["divergence"]),
+        "params": [p.detach().clone() for p in params],
+    }
+
+
+def _roll_back(
+    checkpoint: dict | None,
+    record: dict,
+    params: Sequence[torch.Tensor],
+    snapshots: dict[int, dict],
+    error: torch.linalg.LinAlgError,
+) -> int:
+    r"""Return a run to its last complete record after a Cholesky failure; the step it failed on.
+
+    A component whose covariance collapses leaves ``L L^T`` singular in float32 -- the
+    ``SIGMA`` added to ``L`` at the start does not stop the optimiser walking a diagonal
+    entry back to 0 -- and the next Gram build raises. It surfaces wherever a Cholesky
+    of ``\Sigma_i + \Sigma_j`` is taken next: the loss in :func:`_record_state`, or the
+    update itself, where LBFGS may already have moved the parameters to a trial point.
+
+    Either way the run stops as if it had stopped early, on the last state it recorded:
+    the parameters are restored to that state, and whatever the failed record appended
+    before raising is dropped, so every series has the same length and ``finals`` is
+    still the last recorded state. The iterates before the collapse, and the best one
+    among them, are kept. A failure before anything was recorded is the starting
+    mixture itself, not a collapse, and is re-raised.
+    """
+    if checkpoint is None:
+        raise error
+    length = checkpoint["length"]
+    with torch.no_grad():
+        for param, saved in zip(params, checkpoint["params"], strict=True):
+            param.copy_(saved)
+    for series in (
+        record["divergence"],
+        record["normalized"],
+        record["mean_distances"],
+        record["cov_distances"],
+        record["nise_values"],
+        record["augmented"],
+        *record["constraints"].values(),
+        *record["penalties"].values(),
+    ):
+        del series[length:]
+    for step in [s for s in snapshots if s >= length]:
+        del snapshots[step]
+    print(f"    covariance collapsed at step {length}; stopped on step {length - 1}")
+    return length
 
 
 def _record_moment_distances(
@@ -574,6 +655,7 @@ def run_training(
     normalized_history: list[float] = []
     mean_distance_history: list[float] = []
     cov_distance_history: list[float] = []
+    nise_history: list[float] = []
     # Constant for the whole run, so the dimensionless curve costs one Gram build
     # here and the moment distances one Cholesky, and nothing per step
     # (``src.normalization``, ``src.moments``).
@@ -600,59 +682,70 @@ def run_training(
         "normalized": normalized_history,
         "mean_distances": mean_distance_history,
         "cov_distances": cov_distance_history,
+        "nise_values": nise_history,
         "augmented": augmented_loss_history,
         "constraints": constraint_history,
         "penalties": penalty_history,
     }
 
-    if config.hard_constraints:
-        dual_optimizer = torch.optim.Adam(
-            cmp.dual_parameters(), lr=config.lr_dual, maximize=True
-        )
-        constrained_optimizer = cooper.optim.SimultaneousOptimizer(
-            primal_optimizers=primal_optimizer, dual_optimizers=dual_optimizer, cmp=cmp
-        )
-        for step in range(config.n_steps):
-            if step in snapshot_steps:
-                snapshots[step] = extract_gm_params(reduced_gm)
-            constrained_optimizer.zero_grad()
-            # Reconnect the loss to the trainable Cholesky factor: rebuild the
-            # covariances from L each step so grads flow loss -> covariances -> L.
-            reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-                -1, -2
+    # What `_roll_back` restores on a collapse; the covariances (and softmax weights)
+    # are rebuilt from these after the loop either way.
+    params = (reduced_gm.weights, reduced_gm.means, lower_cholesky_raw)
+    checkpoint: dict | None = None
+    collapsed_at: int | None = None
+    try:
+        if config.hard_constraints:
+            dual_optimizer = torch.optim.Adam(
+                cmp.dual_parameters(), lr=config.lr_dual, maximize=True
             )
-            with torch.no_grad():
-                _record_state(reduced_gm, target_gm, loss_fn, config, **record)
-            if _last_step(step, divergence_history, config, rel_tol):
-                break
-            roll_out = constrained_optimizer.roll(
-                compute_cmp_state_kwargs={
-                    "inputs": reduced_gm,
-                    "targets": target_gm,
-                    "loss_fn": loss_fn,
-                }
+            constrained_optimizer = cooper.optim.SimultaneousOptimizer(
+                primal_optimizers=primal_optimizer, dual_optimizers=dual_optimizer, cmp=cmp
             )
-            if penalty_updater is not None:
-                penalty_updater.step(roll_out.cmp_state.observed_constraints)
-    else:
-        for step in range(config.n_steps):
-            if step in snapshot_steps:
-                snapshots[step] = extract_gm_params(reduced_gm)
-            primal_optimizer.zero_grad()
-            # Reconnect the loss to the trainable Cholesky factor: rebuild the
-            # covariances from L each step so grads flow loss -> covariances -> L.
-            reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-                -1, -2
-            )
-            with torch.no_grad():
-                _record_state(reduced_gm, target_gm, loss_fn, config, **record)
-            if _last_step(step, divergence_history, config, rel_tol):
-                break
-            state = cmp.compute_cmp_state(
-                inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
-            )
-            state.loss.backward()  # type: ignore[no-untyped-call]
-            primal_optimizer.step()
+            for step in range(config.n_steps):
+                if step in snapshot_steps:
+                    snapshots[step] = extract_gm_params(reduced_gm)
+                constrained_optimizer.zero_grad()
+                # Reconnect the loss to the trainable Cholesky factor: rebuild the
+                # covariances from L each step so grads flow loss -> covariances -> L.
+                reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                    -1, -2
+                )
+                with torch.no_grad():
+                    _record_state(reduced_gm, target_gm, loss_fn, config, **record)
+                checkpoint = _checkpoint(record, params)
+                if _last_step(step, divergence_history, config, rel_tol):
+                    break
+                roll_out = constrained_optimizer.roll(
+                    compute_cmp_state_kwargs={
+                        "inputs": reduced_gm,
+                        "targets": target_gm,
+                        "loss_fn": loss_fn,
+                    }
+                )
+                if penalty_updater is not None:
+                    penalty_updater.step(roll_out.cmp_state.observed_constraints)
+        else:
+            for step in range(config.n_steps):
+                if step in snapshot_steps:
+                    snapshots[step] = extract_gm_params(reduced_gm)
+                primal_optimizer.zero_grad()
+                # Reconnect the loss to the trainable Cholesky factor: rebuild the
+                # covariances from L each step so grads flow loss -> covariances -> L.
+                reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                    -1, -2
+                )
+                with torch.no_grad():
+                    _record_state(reduced_gm, target_gm, loss_fn, config, **record)
+                checkpoint = _checkpoint(record, params)
+                if _last_step(step, divergence_history, config, rel_tol):
+                    break
+                state = cmp.compute_cmp_state(
+                    inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
+                )
+                state.loss.backward()  # type: ignore[no-untyped-call]
+                primal_optimizer.step()
+    except torch.linalg.LinAlgError as error:
+        collapsed_at = _roll_back(checkpoint, record, params, snapshots, error)
 
     steps_run = len(divergence_history)
     for series in (
@@ -660,6 +753,7 @@ def run_training(
         normalized_history,
         mean_distance_history,
         cov_distance_history,
+        nise_history,
         augmented_loss_history,
         *constraint_history.values(),
         *penalty_history.values(),
@@ -676,8 +770,10 @@ def run_training(
         normalized_divergence=normalized_history,
         mean_mahalanobis=mean_distance_history,
         cov_riemannian=cov_distance_history,
+        nise=nise_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
+        collapsed_at=collapsed_at,
         constraint_violations=constraint_history,
         penalty_coefficients=penalty_history,
         all_final_params=[extract_gm_params(reduced_gm)],
@@ -775,6 +871,7 @@ def run_training_unrolled(
     normalized_history: list[float] = []
     mean_distance_history: list[float] = []
     cov_distance_history: list[float] = []
+    nise_history: list[float] = []
     # Constant for the whole run, so the dimensionless curve costs one Gram build
     # here and the moment distances one Cholesky, and nothing per step
     # (``src.normalization``, ``src.moments``).
@@ -799,67 +896,77 @@ def run_training_unrolled(
         "normalized": normalized_history,
         "mean_distances": mean_distance_history,
         "cov_distances": cov_distance_history,
+        "nise_values": nise_history,
         "augmented": augmented_loss_history,
         "constraints": constraint_history,
         "penalties": {},
     }
 
-    for step in range(config.n_steps):
-        if step in snapshot_steps:
-            snapshots[step] = extract_gm_params(prediction_gm)
+    # What `_roll_back` restores on a collapse; the covariances (and softmax weights)
+    # are rebuilt from these after the loop either way.
+    params = (prediction_gm.weights, prediction_gm.means, lower_cholesky_raw)
+    checkpoint: dict | None = None
+    collapsed_at: int | None = None
+    try:
+        for step in range(config.n_steps):
+            if step in snapshot_steps:
+                snapshots[step] = extract_gm_params(prediction_gm)
 
-        primal_optimizer.zero_grad(set_to_none=True)
-        if dual_optimizer is not None:
-            dual_optimizer.zero_grad(set_to_none=True)
-        # Reconnect the loss to the trainable Cholesky factor: rebuild the
-        # covariances from L each step so grads flow loss -> covariances -> L.
-        prediction_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-            -1, -2
-        )
-        with torch.no_grad():
-            _record_state(prediction_gm, target_gm, loss_fn, config, **record)
-        if _last_step(step, divergence_history, config, rel_tol):
-            break
-
-        # --- CMP state: the reported loss f(x) and the raw violations g(x). ---
-        loss = loss_fn(prediction_gm, target_gm)
-        for spec in config.soft_constraints.values():
-            loss = loss + spec.weight * spec.fn(prediction_gm, target_gm)
-        violations = {
-            name: spec.fn(prediction_gm, target_gm)
-            for name, spec in config.hard_constraints.items()
-        }
-
-        # --- Primal Lagrangian: f(x) + \lambda.detach()^T g(x); grads on x only. ---
-        primal_lagrangian = loss.clone()
-        for name, multiplier in multipliers.items():
-            primal_lagrangian = (
-                primal_lagrangian + (multiplier.detach() * violations[name]).sum()
+            primal_optimizer.zero_grad(set_to_none=True)
+            if dual_optimizer is not None:
+                dual_optimizer.zero_grad(set_to_none=True)
+            # Reconnect the loss to the trainable Cholesky factor: rebuild the
+            # covariances from L each step so grads flow loss -> covariances -> L.
+            prediction_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                -1, -2
             )
-        primal_lagrangian.backward()  # type: ignore[no-untyped-call]
-
-        # --- Dual Lagrangian: \lambda^T g(x).detach(); grads on \lambda only. ---
-        if dual_optimizer is not None:
-            dual_lagrangian = torch.stack(
-                [
-                    (multiplier * violations[name].detach()).sum()
-                    for name, multiplier in multipliers.items()
-                ]
-            ).sum()
-            dual_lagrangian.backward()  # type: ignore[no-untyped-call]
-
-        # --- Simultaneous update: both steps use the gradients at (x_t, \lambda_t). ---
-        primal_optimizer.step()
-        if dual_optimizer is not None:
-            dual_optimizer.step()
             with torch.no_grad():
-                for name, multiplier in multipliers.items():
-                    # `constraint_type` is Cooper's enum (it reaches us through the
-                    # gmtorch spec); comparing its name keeps this loop Cooper-free.
-                    if config.hard_constraints[name].constraint_type.name == INEQUALITY:
-                        # Inequality multipliers must stay non-negative; equality
-                        # multipliers are free.
-                        multiplier.clamp_(min=0.0)
+                _record_state(prediction_gm, target_gm, loss_fn, config, **record)
+            checkpoint = _checkpoint(record, params)
+            if _last_step(step, divergence_history, config, rel_tol):
+                break
+
+            # --- CMP state: the reported loss f(x) and the raw violations g(x). ---
+            loss = loss_fn(prediction_gm, target_gm)
+            for spec in config.soft_constraints.values():
+                loss = loss + spec.weight * spec.fn(prediction_gm, target_gm)
+            violations = {
+                name: spec.fn(prediction_gm, target_gm)
+                for name, spec in config.hard_constraints.items()
+            }
+
+            # --- Primal Lagrangian: f(x) + \lambda.detach()^T g(x); grads on x only. ---
+            primal_lagrangian = loss.clone()
+            for name, multiplier in multipliers.items():
+                primal_lagrangian = (
+                    primal_lagrangian + (multiplier.detach() * violations[name]).sum()
+                )
+            primal_lagrangian.backward()  # type: ignore[no-untyped-call]
+
+            # --- Dual Lagrangian: \lambda^T g(x).detach(); grads on \lambda only. ---
+            if dual_optimizer is not None:
+                dual_lagrangian = torch.stack(
+                    [
+                        (multiplier * violations[name].detach()).sum()
+                        for name, multiplier in multipliers.items()
+                    ]
+                ).sum()
+                dual_lagrangian.backward()  # type: ignore[no-untyped-call]
+
+            # --- Simultaneous update: both steps use the gradients at (x_t, \lambda_t). ---
+            primal_optimizer.step()
+            if dual_optimizer is not None:
+                dual_optimizer.step()
+                with torch.no_grad():
+                    for name, multiplier in multipliers.items():
+                        # `constraint_type` is Cooper's enum (it reaches us through the
+                        # gmtorch spec); comparing its name keeps this loop Cooper-free.
+                        if config.hard_constraints[name].constraint_type.name == INEQUALITY:
+                            # Inequality multipliers must stay non-negative; equality
+                            # multipliers are free.
+                            multiplier.clamp_(min=0.0)
+    except torch.linalg.LinAlgError as error:
+        collapsed_at = _roll_back(checkpoint, record, params, snapshots, error)
 
     steps_run = len(divergence_history)
     for series in (
@@ -867,6 +974,7 @@ def run_training_unrolled(
         normalized_history,
         mean_distance_history,
         cov_distance_history,
+        nise_history,
         augmented_loss_history,
         *constraint_history.values(),
     ):
@@ -882,8 +990,10 @@ def run_training_unrolled(
         normalized_divergence=normalized_history,
         mean_mahalanobis=mean_distance_history,
         cov_riemannian=cov_distance_history,
+        nise=nise_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
+        collapsed_at=collapsed_at,
         constraint_violations=constraint_history,
         all_final_params=[extract_gm_params(prediction_gm)],
         best=best,
@@ -966,6 +1076,7 @@ def run_training_without_roll(
     normalized_history: list[float] = []
     mean_distance_history: list[float] = []
     cov_distance_history: list[float] = []
+    nise_history: list[float] = []
     # Constant for the whole run, so the dimensionless curve costs one Gram build
     # here and the moment distances one Cholesky, and nothing per step
     # (``src.normalization``, ``src.moments``).
@@ -992,6 +1103,7 @@ def run_training_without_roll(
         "normalized": normalized_history,
         "mean_distances": mean_distance_history,
         "cov_distances": cov_distance_history,
+        "nise_values": nise_history,
         "augmented": augmented_loss_history,
         "constraints": constraint_history,
         "penalties": penalty_history,
@@ -1023,42 +1135,51 @@ def run_training_without_roll(
         assert primal_lagrangian_store.lagrangian is not None
         return primal_lagrangian_store.lagrangian
 
-    for step in range(config.n_steps):
-        if step in snapshot_steps:
-            snapshots[step] = extract_gm_params(reduced_gm)
-        reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-            -1, -2
-        )
-        with torch.no_grad():
-            _record_state(reduced_gm, target_gm, loss_fn, config, **record)
-        if _last_step(step, divergence_history, config, rel_tol):
-            break
-        # --- Primal phase: \lambda fixed, LBFGS (partially) minimises L_primal over x. ---
-        # The primal objective shifts whenever \lambda is updated, so the (s, y) curvature
-        # pairs from the previous outer step approximate a stale Hessian — reset them.
-        primal_optimizer.state.clear()
-        primal_optimizer.step(closure)
+    # What `_roll_back` restores on a collapse; the covariances (and softmax weights)
+    # are rebuilt from these after the loop either way.
+    params = (reduced_gm.weights, reduced_gm.means, lower_cholesky_raw)
+    checkpoint: dict | None = None
+    collapsed_at: int | None = None
+    try:
+        for step in range(config.n_steps):
+            if step in snapshot_steps:
+                snapshots[step] = extract_gm_params(reduced_gm)
+            reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                -1, -2
+            )
+            with torch.no_grad():
+                _record_state(reduced_gm, target_gm, loss_fn, config, **record)
+            checkpoint = _checkpoint(record, params)
+            if _last_step(step, divergence_history, config, rel_tol):
+                break
+            # --- Primal phase: \lambda fixed, LBFGS (partially) minimises L_primal over x. ---
+            # The primal objective shifts whenever \lambda is updated, so the (s, y) curvature
+            # pairs from the previous outer step approximate a stale Hessian — reset them.
+            primal_optimizer.state.clear()
+            primal_optimizer.step(closure)
 
-        # --- Dual phase: one ascent step on \lambda using the violations at the new x. ---
-        reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-            -1, -2
-        )
-        cmp_state = cmp.compute_cmp_state(
-            inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
-        )
-        if dual_optimizer is not None:
-            dual_optimizer.zero_grad(set_to_none=True)
-            cmp_state.compute_dual_lagrangian().backward()
-            dual_optimizer.step()
-            # Project the multipliers (\lambda \geq 0 for inequalities); the dual Lagrangian's
-            # gradient is g(x).detach(), so x is unaffected by this phase.
-            for multiplier in cmp.multipliers():
-                multiplier.post_step_()
+            # --- Dual phase: one ascent step on \lambda using the violations at the new x. ---
+            reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                -1, -2
+            )
+            cmp_state = cmp.compute_cmp_state(
+                inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
+            )
+            if dual_optimizer is not None:
+                dual_optimizer.zero_grad(set_to_none=True)
+                cmp_state.compute_dual_lagrangian().backward()
+                dual_optimizer.step()
+                # Project the multipliers (\lambda \geq 0 for inequalities); the dual Lagrangian's
+                # gradient is g(x).detach(), so x is unaffected by this phase.
+                for multiplier in cmp.multipliers():
+                    multiplier.post_step_()
 
-        # \rho is grown last, after the primal and dual steps, so the next outer step
-        # minimises a more strongly penalised Lagrangian.
-        if penalty_updater is not None:
-            penalty_updater.step(cmp_state.observed_constraints)
+            # \rho is grown last, after the primal and dual steps, so the next outer step
+            # minimises a more strongly penalised Lagrangian.
+            if penalty_updater is not None:
+                penalty_updater.step(cmp_state.observed_constraints)
+    except torch.linalg.LinAlgError as error:
+        collapsed_at = _roll_back(checkpoint, record, params, snapshots, error)
 
     steps_run = len(divergence_history)
     for series in (
@@ -1066,6 +1187,7 @@ def run_training_without_roll(
         normalized_history,
         mean_distance_history,
         cov_distance_history,
+        nise_history,
         augmented_loss_history,
         *constraint_history.values(),
         *penalty_history.values(),
@@ -1082,8 +1204,10 @@ def run_training_without_roll(
         normalized_divergence=normalized_history,
         mean_mahalanobis=mean_distance_history,
         cov_riemannian=cov_distance_history,
+        nise=nise_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
+        collapsed_at=collapsed_at,
         constraint_violations=constraint_history,
         penalty_coefficients=penalty_history,
         all_final_params=[extract_gm_params(reduced_gm)],
@@ -1174,6 +1298,7 @@ def run_training_softmax_without_roll(
     normalized_history: list[float] = []
     mean_distance_history: list[float] = []
     cov_distance_history: list[float] = []
+    nise_history: list[float] = []
     # Constant for the whole run, so the dimensionless curve costs one Gram build
     # here and the moment distances one Cholesky, and nothing per step
     # (``src.normalization``, ``src.moments``).
@@ -1200,6 +1325,7 @@ def run_training_softmax_without_roll(
         "normalized": normalized_history,
         "mean_distances": mean_distance_history,
         "cov_distances": cov_distance_history,
+        "nise_values": nise_history,
         "augmented": augmented_loss_history,
         "constraints": constraint_history,
         "penalties": penalty_history,
@@ -1233,44 +1359,53 @@ def run_training_softmax_without_roll(
         assert primal_lagrangian_store.lagrangian is not None
         return primal_lagrangian_store.lagrangian
 
-    for step in range(config.n_steps):
-        if step in snapshot_steps:
-            snapshots[step] = extract_gm_params(reduced_gm)
-        reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-            -1, -2
-        )
-        reduced_gm.weights = smax_reduced(weights_raw)
-        with torch.no_grad():
-            _record_state(reduced_gm, target_gm, loss_fn, config, **record)
-        if _last_step(step, divergence_history, config, rel_tol):
-            break
-        # --- Primal phase: \lambda fixed, LBFGS (partially) minimises L_primal over x. ---
-        # The primal objective shifts whenever \lambda is updated, so the (s, y) curvature
-        # pairs from the previous outer step approximate a stale Hessian — reset them.
-        primal_optimizer.state.clear()
-        primal_optimizer.step(closure)
+    # What `_roll_back` restores on a collapse; the covariances (and softmax weights)
+    # are rebuilt from these after the loop either way.
+    params = (weights_raw, reduced_gm.means, lower_cholesky_raw)
+    checkpoint: dict | None = None
+    collapsed_at: int | None = None
+    try:
+        for step in range(config.n_steps):
+            if step in snapshot_steps:
+                snapshots[step] = extract_gm_params(reduced_gm)
+            reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                -1, -2
+            )
+            reduced_gm.weights = smax_reduced(weights_raw)
+            with torch.no_grad():
+                _record_state(reduced_gm, target_gm, loss_fn, config, **record)
+            checkpoint = _checkpoint(record, params)
+            if _last_step(step, divergence_history, config, rel_tol):
+                break
+            # --- Primal phase: \lambda fixed, LBFGS (partially) minimises L_primal over x. ---
+            # The primal objective shifts whenever \lambda is updated, so the (s, y) curvature
+            # pairs from the previous outer step approximate a stale Hessian — reset them.
+            primal_optimizer.state.clear()
+            primal_optimizer.step(closure)
 
-        # --- Dual phase: one ascent step on \lambda using the violations at the new x. ---
-        reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
-            -1, -2
-        )
-        reduced_gm.weights = smax_reduced(weights_raw)
-        cmp_state = cmp.compute_cmp_state(
-            inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
-        )
-        if dual_optimizer is not None:
-            dual_optimizer.zero_grad(set_to_none=True)
-            cmp_state.compute_dual_lagrangian().backward()
-            dual_optimizer.step()
-            # Project the multipliers (\lambda \geq 0 for inequalities); the dual Lagrangian's
-            # gradient is g(x).detach(), so x is unaffected by this phase.
-            for multiplier in cmp.multipliers():
-                multiplier.post_step_()
+            # --- Dual phase: one ascent step on \lambda using the violations at the new x. ---
+            reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                -1, -2
+            )
+            reduced_gm.weights = smax_reduced(weights_raw)
+            cmp_state = cmp.compute_cmp_state(
+                inputs=reduced_gm, targets=target_gm, loss_fn=loss_fn
+            )
+            if dual_optimizer is not None:
+                dual_optimizer.zero_grad(set_to_none=True)
+                cmp_state.compute_dual_lagrangian().backward()
+                dual_optimizer.step()
+                # Project the multipliers (\lambda \geq 0 for inequalities); the dual Lagrangian's
+                # gradient is g(x).detach(), so x is unaffected by this phase.
+                for multiplier in cmp.multipliers():
+                    multiplier.post_step_()
 
-        # \rho is grown last, after the primal and dual steps, so the next outer step
-        # minimises a more strongly penalised Lagrangian.
-        if penalty_updater is not None:
-            penalty_updater.step(cmp_state.observed_constraints)
+            # \rho is grown last, after the primal and dual steps, so the next outer step
+            # minimises a more strongly penalised Lagrangian.
+            if penalty_updater is not None:
+                penalty_updater.step(cmp_state.observed_constraints)
+    except torch.linalg.LinAlgError as error:
+        collapsed_at = _roll_back(checkpoint, record, params, snapshots, error)
 
     steps_run = len(divergence_history)
     for series in (
@@ -1278,6 +1413,7 @@ def run_training_softmax_without_roll(
         normalized_history,
         mean_distance_history,
         cov_distance_history,
+        nise_history,
         augmented_loss_history,
         *constraint_history.values(),
         *penalty_history.values(),
@@ -1297,8 +1433,10 @@ def run_training_softmax_without_roll(
         normalized_divergence=normalized_history,
         mean_mahalanobis=mean_distance_history,
         cov_riemannian=cov_distance_history,
+        nise=nise_history,
         augmented_loss=augmented_loss_history,
         steps_run=steps_run,
+        collapsed_at=collapsed_at,
         constraint_violations=constraint_history,
         penalty_coefficients=penalty_history,
         all_final_params=[extract_gm_params(reduced_gm)],
