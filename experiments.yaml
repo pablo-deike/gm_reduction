@@ -1,3 +1,30 @@
+# --- Lagrangian (Adam) ----------------------------------------------------
+
+hard_moments:
+  title: 'Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lagrangian
+  stem: reduction_hard_moments
+  n_steps: 100
+  loss_fns: [l2, cs]
+  augmented: true
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+hard_weight_soft_moments:
+  title: 'Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
+  subdir: lagrangian
+  stem: reduction_hard_weight_soft_moments
+  n_steps: 100
+  loss_fns: [l2, cs]
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard, equality: true}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
+    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
+
 # --- Augmented Lagrangian (Adam) ------------------------------------------
 
 augmented_hard_weight_soft_moments:

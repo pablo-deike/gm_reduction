@@ -22,8 +22,8 @@ cannot work without one.)
 Usage::
 
     uv run python -m src.grid_search --list
-    uv run python -m src.grid_search lbfgs_moments_tuning --dry-run
-    uv run python -m src.grid_search lbfgs_moments_tuning
+    uv run python -m src.grid_search lbfgs_smoke_tuning --dry-run
+    uv run python -m src.grid_search lbfgs_smoke_tuning
     uv run python -m src.grid_search --all --max-trials 20
 """
 

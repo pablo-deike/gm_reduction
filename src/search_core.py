@@ -44,8 +44,8 @@ Two properties both drivers rely on:
   generators themselves is therefore the one case where trials are *not* paired —
   they are different problems on purpose.
 * **One bad trial never aborts a sweep.** Extreme learning rates drive covariances into
-  near-singularity and ``torch.linalg.cholesky`` raises (see KNOWN_ISSUES.md); such a
-  trial is recorded with ``failed=True`` and the caller carries on.
+  near-singularity and ``torch.linalg.cholesky`` raises; such a trial is recorded with
+  ``failed=True`` and the caller carries on.
 """
 
 from __future__ import annotations

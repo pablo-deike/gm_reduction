@@ -313,9 +313,9 @@ def test_best_key_prefers_feasible_then_lowest_divergence():
 def test_an_off_simplex_final_no_longer_disqualifies_a_trial():
     """A replay needs the trial's hyperparameters, not its stored mixtures.
 
-    While refine continued a stored mixture, a result off the simplex
-    (KNOWN_ISSUES.md section 3) made a trial unusable. Re-running reads only the
-    hyperparameter columns, which are always readable, so the same row is now fine.
+    While refine continued a stored mixture, a result off the simplex made a trial
+    unusable. Re-running reads only the hyperparameter columns, which are always
+    readable, so the same row is now fine.
     """
     row = make_row(finals=[gm_params([0.2, 0.3]), gm_params([-0.5, 1.9])])
     plan = plan_cell([row], make_search(), make_base(), **PLAN_KW)

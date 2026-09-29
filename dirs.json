@@ -2,7 +2,6 @@
   "experiments": {
     "lagrangian": "lagrangian",
     "augmented": "augmented_lagrangian",
-    "deep_training_l2": "deep_training/l2",
     "lbfgs": "lbfgs"
   },
   "figures_extra": [

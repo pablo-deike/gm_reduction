@@ -18,7 +18,7 @@ parser.add_argument(
     "subdirs",
     nargs="*",
     metavar="SUBDIR",
-    help="subpaths under data/ to plot (e.g. 'deep_training/l2') or a file stem (e.g. 'reduction_hard_moments'); matched against any contiguous segment of the file's directory path or its stem; if omitted, all are plotted",
+    help="subpaths under data/ to plot (e.g. 'augmented_lagrangian') or a file stem (e.g. 'reduction_hard_moments'); matched against any contiguous segment of the file's directory path or its stem; if omitted, all are plotted",
 )
 parser.add_argument(
     "--ignore-errors",

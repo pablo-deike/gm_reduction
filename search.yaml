@@ -26,8 +26,6 @@ adam_smoke_tuning:
     history_size:        [5, 10, 20]
     penalty_coefficient: [0.1, 1.0, 10.0]
 
-
-# The rho schedule (Nocedal & Wright Alg. 17.4, via Cooper's multiplicative updater):
 penalty_schedule_tuning:
   base: hard_moments
   n_steps: 100

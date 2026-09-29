@@ -310,7 +310,7 @@ def test_stagnation_window_zero_disables_early_stopping():
 
 
 def test_a_crashing_trial_is_recorded_and_the_sweep_continues(monkeypatch):
-    """A trial that raises must not abort the sweep (KNOWN_ISSUES.md: cholesky crashes)."""
+    """A trial that raises, e.g. a Cholesky crash, must not abort the sweep."""
 
     def boom(*args, **kwargs):
         raise RuntimeError("cholesky exploded")

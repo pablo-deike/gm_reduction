@@ -31,7 +31,7 @@ uv run pytest # do not run tests as they are incredibly slow
 uv run python -m src.run --list         # also: <names>, --all
 uv run python -m src.run hard_moments --n-steps 3 --n-inits 1     # smoke run
 uv run python src/plot_training_results.py
-uv run python -m src.grid_search   lbfgs_moments_tuning --dry-run  # axes + trial count
+uv run python -m src.grid_search   lbfgs_smoke_tuning --dry-run    # axes + trial count
 uv run python -m src.optuna_search penalty_schedule_optuna --n-trials 40
 uv run python -m src.refine        penalty_schedule_optuna   # re-run the winner
 ```

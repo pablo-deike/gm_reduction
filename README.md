@@ -74,8 +74,8 @@ from `experiments.yaml` and the axes to vary.
 
 ```bash
 uv run python -m src.grid_search --list
-uv run python -m src.grid_search lbfgs_moments_tuning --dry-run   # axes + trial count only
-uv run python -m src.grid_search lbfgs_moments_tuning --max-trials 20
+uv run python -m src.grid_search lbfgs_smoke_tuning --dry-run   # axes + trial count only
+uv run python -m src.grid_search lbfgs_smoke_tuning --max-trials 20
 
 uv run python -m src.optuna_search --list
 uv run python -m src.optuna_search penalty_schedule_optuna --n-trials 40
@@ -127,13 +127,13 @@ selected results. Each filter matches either a **directory segment** under
 # By directory segment (any contiguous part of the path under data/)
 uv run python src/plot_training_results.py lbfgs
 uv run python src/plot_training_results.py k5_to_k2/lbfgs
-uv run python src/plot_training_results.py deep_training/l2
+uv run python src/plot_training_results.py augmented_lagrangian
 
 # By file stem (plots every matching file, in any subdir)
 uv run python src/plot_training_results.py reduction_hard_moments
 
 # Multiple filters at once
-uv run python src/plot_training_results.py lbfgs deep_training/l2
+uv run python src/plot_training_results.py lbfgs augmented_lagrangian
 ```
 
 Add `--ignore-errors` to skip any file that fails to load or plot instead of

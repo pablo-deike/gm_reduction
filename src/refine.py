@@ -71,9 +71,9 @@ cell is feasible the least-violating one is refined anyway and the row records
 ``selected_by="infeasible"`` — a refinement never quietly promotes an infeasible
 trial to a feasible one.
 
-An off-simplex stored result (``KNOWN_ISSUES.md`` section 3) no longer disqualifies a
-trial, which it did while the mixtures were being continued: what a replay needs from the
-winning trial is its hyperparameters, and those are always readable. :func:`rebuild` and
+An off-simplex stored result no longer disqualifies a trial, which it did while the
+mixtures were being continued: what a replay needs from the winning trial is its
+hyperparameters, and those are always readable. :func:`rebuild` and
 :func:`simplex_drift` survive for :func:`check_target` and for notebook use.
 
 After writing, the target of every refined ``dim`` is also reduced with the classical
@@ -195,17 +195,17 @@ def rebuild(params: dict, tolerance: float):
     satisfy the constraint to ``tolerance`` — so it is absorbed by clamping and
     renormalising, exactly as ``src.toy._gm_from_params`` does and for the same reason.
 
-    Beyond the tolerance nothing is repaired: that is the genuinely off-simplex result
-    of ``KNOWN_ISSUES.md`` section 3, renormalising it would silently turn a failure
-    into a different mixture, and the caller reports the cell as skipped instead. The
-    drift that *was* absorbed is recorded per row, so a repair is never invisible.
+    Beyond the tolerance nothing is repaired: that is a genuinely off-simplex result,
+    renormalising it would silently turn a failure into a different mixture, and the
+    caller reports the cell as skipped instead. The drift that *was* absorbed is
+    recorded per row, so a repair is never invisible.
     """
     drift, negative = simplex_drift(params)
     if abs(drift) > tolerance or -negative > tolerance:
         raise ValueError(
             f"stored weights are off the simplex beyond the feasibility tolerance "
             f"{tolerance:g} (sum-1 = {drift:+.3g}, most negative = {negative:.3g}): "
-            f"this trial's result is not a mixture (KNOWN_ISSUES.md section 3)"
+            "this trial's result is not a mixture"
         )
     weights = torch.tensor(params["weights"], dtype=torch.float32).clamp(min=0.0)
     return to_mixture(
@@ -323,9 +323,9 @@ def plan_cell(
     loss_fn = LOSS_FNS[SHORT_LOSS[row["loss_fn"]]]
 
     # A refinement re-runs rather than continuing a stored mixture, so an off-simplex
-    # final (KNOWN_ISSUES.md section 3) no longer disqualifies a trial: what is replayed
-    # is its hyperparameters, and those are always readable. Hence the head of the
-    # ranking, with no walk down it.
+    # final no longer disqualifies a trial: what is replayed is its hyperparameters,
+    # and those are always readable. Hence the head of the ranking, with no walk
+    # down it.
     cell, spec = refine_spec(
         row,
         search,
