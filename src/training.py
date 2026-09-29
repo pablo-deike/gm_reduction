@@ -3,10 +3,13 @@
 # pyright: reportPrivateImportUsage=false
 from dataclasses import dataclass, field
 from collections.abc import Callable, Sequence
+import copy
 import math
 
 import cooper
+import numpy as np
 import torch
+from scipy.optimize import minimize
 from torch.nn import Softmax
 from cooper.formulations import AugmentedLagrangian, Lagrangian  # type: ignore[attr-defined]
 from cooper.penalty_coefficients import (  # type: ignore[attr-defined]
@@ -138,6 +141,10 @@ class TrainingHistory:
         happened; these keep the originals so a caller can pick the best *across*
         initialisations (:func:`best_key`) and report a real mixture. In memory
         only — nothing serialises them, so the Parquet schema is unaffected.
+    solver_result
+        How :func:`run_training_slsqp` terminated -- ``{success, status, message,
+        nit, nfev, njev, ftol}`` -- or ``None`` for the gradient loops, which stop on
+        their own rules. In memory only, like ``init_histories``.
     """
 
     divergence: list[float]
@@ -158,6 +165,7 @@ class TrainingHistory:
     best: dict = field(default_factory=dict)
     init_bests: list[dict] = field(default_factory=list)
     init_histories: list["TrainingHistory"] = field(default_factory=list)
+    solver_result: dict | None = None
 
 
 def set_trainable(
@@ -1448,4 +1456,243 @@ def run_training_softmax_without_roll(
         all_final_params=[extract_gm_params(reduced_gm)],
         best=best,
         snapshots=snapshots,
+    )
+
+
+def _as_float64(gm: GaussianMixture) -> GaussianMixture:
+    """A shallow copy of ``gm`` holding detached float64 parameters.
+
+    Made by assignment rather than construction: ``GaussianMixture`` validates only in
+    its constructor, whose sum-to-one check rejects float64.
+    """
+    work = copy.copy(gm)
+    for name in TRAINABLE_PARAMS:
+        setattr(work, name, getattr(gm, name).detach().double())
+    return work
+
+
+def run_training_slsqp(  # noqa: C901, PLR0915
+    reduced_gm: GaussianMixture,
+    target_gm: GaussianMixture,
+    loss_fn: Callable[[GaussianMixture, GaussianMixture], torch.Tensor],
+    config: TrainingConfig,
+    ftol: float = 1e-12,
+) -> TrainingHistory:
+    r"""Minimise ``loss_fn(reduced_gm, target_gm)`` under the hard constraints with SLSQP.
+
+    Sequential least-squares quadratic programming: each iteration solves a QP on a
+    quasi-Newton model of the Lagrangian, with the constraints linearised at the
+    current point, so the iterate moves along the constraint surface instead of being
+    pulled back to it by multipliers. It is local, like the gradient loops: it converges
+    to an optimum of the start it is given.
+
+    Every hard constraint enters as declared -- an ``INEQUALITY`` spec ``g(x) \le 0`` as
+    ``-g(x) \ge 0``, an ``EQUALITY`` spec as ``h(x) = 0`` -- with autograd Jacobians.
+    Soft constraints are not posed: a penalty stands in for a constraint a gradient
+    method cannot hold, and this one holds it (``src.run_slsqp`` refuses them).
+
+    The variables are the loops' own: the trainable blocks of ``(w, \mu, L)``, with
+    ``\Sigma = L L^T`` and ``SIGMA`` on a trainable ``L``. They are solved in float64 and
+    written back into ``reduced_gm`` in its own dtype. Index 0 records the start and
+    each iteration records one state through :func:`_record_state`, so ``n_steps - 1``
+    caps the iterations and ``finals`` is the last record. ``ftol`` is SLSQP's
+    tolerance on the objective; the learning rates, ``max_iter``, ``history_size`` and
+    the penalty fields of ``config`` do not apply.
+    """
+    train_cov = reduced_gm.covariances.requires_grad
+    lower_cholesky_raw = (
+        (
+            torch.linalg.cholesky(reduced_gm.covariances)
+            + (SIGMA * torch.eye(reduced_gm.dim) if train_cov else 0.0)
+        )
+        .detach()
+        .requires_grad_(train_cov)
+    )
+    params = (reduced_gm.weights, reduced_gm.means, lower_cholesky_raw)
+    reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)
+
+    # The solve runs on float64 copies: `work` is re-pointed at every trial point.
+    work, target = _as_float64(reduced_gm), _as_float64(target_gm)
+    rows, cols = torch.tril_indices(reduced_gm.dim, reduced_gm.dim)
+    fixed = [p.detach().double() for p in params]
+    free = [p.requires_grad for p in params]
+
+    def unpack(x: torch.Tensor) -> list[torch.Tensor]:
+        r"""``(w, \mu, L)`` at ``x``: free blocks read from it in order, frozen ones fixed."""
+        blocks, offset = [], 0
+        for index, block in enumerate(fixed):
+            if not free[index]:
+                blocks.append(block)
+                continue
+            if index == 2:
+                size = block.shape[0] * len(rows)
+                lower = torch.zeros_like(block)
+                lower[:, rows, cols] = x[offset : offset + size].reshape(
+                    block.shape[0], -1
+                )
+                blocks.append(lower)
+            else:
+                size = block.numel()
+                blocks.append(x[offset : offset + size].reshape(block.shape))
+            offset += size
+        return blocks
+
+    def at(x: torch.Tensor) -> GaussianMixture:
+        weights, means, lower = unpack(x)
+        work.weights, work.means = weights, means
+        work.covariances = lower @ lower.transpose(-1, -2)
+        return work
+
+    def objective(x: np.ndarray) -> tuple[float, np.ndarray]:
+        point = torch.tensor(x, dtype=torch.float64, requires_grad=True)
+        value = loss_fn(at(point), target)
+        (grad,) = torch.autograd.grad(value, point)
+        return value.item(), grad.numpy()
+
+    def scipy_constraint(spec: HardConstraintSpec) -> dict:
+        inequality = spec.constraint_type.name == INEQUALITY
+        sign = -1.0 if inequality else 1.0
+
+        def fn(point: torch.Tensor) -> torch.Tensor:
+            return sign * spec.fn(at(point), target)
+
+        return {
+            "type": "ineq" if inequality else "eq",
+            "fun": lambda x: fn(torch.tensor(x, dtype=torch.float64)).detach().numpy(),
+            "jac": lambda x: torch.autograd.functional.jacobian(
+                fn, torch.tensor(x, dtype=torch.float64)
+            ).numpy(),
+        }
+
+    x0 = torch.cat(
+        [
+            (block[:, rows, cols] if index == 2 else block).reshape(-1)
+            for index, block in enumerate(fixed)
+            if free[index]
+        ]
+    ).numpy()
+
+    divergence_history: list[float] = []
+    best: dict = {}
+    normalized_history: list[float] = []
+    mean_distance_history: list[float] = []
+    cov_distance_history: list[float] = []
+    nise_history: list[float] = []
+    energy = target_energy(target_gm)
+    reference = target_reference(
+        *overall_moments(target_gm.weights, target_gm.means, target_gm.covariances)
+    )
+    augmented_loss_history: list[float] = []
+    constraint_history: dict[str, list[float]] = {
+        name: [] for name in config.hard_constraints
+    }
+    snapshot_steps = set(config.snapshot_steps or ())
+    snapshots: dict[int, dict] = {}
+    record = {
+        "energy": energy,
+        "reference": reference,
+        "cmp": None,
+        "best": best,
+        "divergence": divergence_history,
+        "normalized": normalized_history,
+        "mean_distances": mean_distance_history,
+        "cov_distances": cov_distance_history,
+        "nise_values": nise_history,
+        "augmented": augmented_loss_history,
+        "constraints": constraint_history,
+        "penalties": {},
+    }
+    checkpoint: dict | None = None
+    last: list[np.ndarray] = []
+
+    def record_state(x: np.ndarray) -> None:
+        """Write ``x`` into ``reduced_gm`` and record it; also SLSQP's per-iteration callback."""
+        nonlocal checkpoint
+        with torch.no_grad():
+            for param, block in zip(
+                params, unpack(torch.tensor(x, dtype=torch.float64))
+            ):
+                param.copy_(block)
+            reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(
+                -1, -2
+            )
+            if len(divergence_history) in snapshot_steps:
+                snapshots[len(divergence_history)] = extract_gm_params(reduced_gm)
+            _record_state(reduced_gm, target_gm, loss_fn, config, **record)
+        checkpoint = _checkpoint(record, params)
+        last[:] = [np.array(x)]
+
+    result = None
+    collapsed_at: int | None = None
+    try:
+        record_state(x0)
+        result = minimize(
+            objective,
+            x0,
+            jac=True,
+            method="SLSQP",
+            constraints=[scipy_constraint(s) for s in config.hard_constraints.values()],
+            callback=record_state,
+            options={"maxiter": max(config.n_steps - 1, 0), "ftol": ftol},
+        )
+        # The last callback is normally the solution already; record it if not.
+        if (
+            not np.array_equal(result.x, last[0])
+            and len(divergence_history) < config.n_steps
+        ):
+            record_state(result.x)
+    except torch.linalg.LinAlgError as error:
+        collapsed_at = _roll_back(checkpoint, record, params, snapshots, error)
+
+    steps_run = len(divergence_history)
+    for series in (
+        divergence_history,
+        normalized_history,
+        mean_distance_history,
+        cov_distance_history,
+        nise_history,
+        augmented_loss_history,
+        *constraint_history.values(),
+    ):
+        _right_pad(series, config.n_steps)
+
+    reduced_gm.covariances = (
+        (lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2))
+        .detach()
+        .requires_grad_(train_cov)
+    )
+    solver_result = (
+        {
+            "success": False,
+            "status": None,
+            "message": f"covariance collapsed at step {collapsed_at}",
+            "nit": None,
+            "nfev": None,
+            "njev": None,
+        }
+        if result is None
+        else {
+            "success": bool(result.success),
+            "status": int(result.status),
+            "message": str(result.message),
+            "nit": int(result.nit),
+            "nfev": int(result.nfev),
+            "njev": int(result.njev),
+        }
+    )
+    return TrainingHistory(
+        divergence=divergence_history,
+        normalized_divergence=normalized_history,
+        mean_mahalanobis=mean_distance_history,
+        cov_riemannian=cov_distance_history,
+        nise=nise_history,
+        augmented_loss=augmented_loss_history,
+        steps_run=steps_run,
+        collapsed_at=collapsed_at,
+        constraint_violations=constraint_history,
+        penalty_coefficients={},
+        all_final_params=[extract_gm_params(reduced_gm)],
+        best=best,
+        snapshots=snapshots,
+        solver_result={**solver_result, "ftol": ftol},
     )

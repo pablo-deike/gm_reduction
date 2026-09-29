@@ -409,6 +409,8 @@ sphere_runalls_warm_start:
   init_gen: init_spread
   warm_start: runnalls
   dims: [3, 4, 5]
+  k_target: 100
+  k_reduced: 10
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard}
     positive:      {type: weights_positive, kind: hard}

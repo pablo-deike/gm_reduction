@@ -59,6 +59,7 @@ The drivers share `--list`/`--dry-run` and the budget overrides; see `--help`.
 | `src/results_io.py` | the row schema — every driver's sole writer |
 | `src/search_core.py` | shared search logic; neither driver imports the other |
 | `src/run_classical.py` | Crouse benchmark of a refinement, called by `src.refine`; own schema, ISE only |
+| `src/run_slsqp.py` | SLSQP solve of an experiment, hard constraints only; `run_grid` as in `src.run`, shared schema |
 | `src/run_convex_weights.py` | exact optimum of the weights-only problem — **reference, not training** |
 | `notebooks/` | scratch; not thesis output, but the only place the divergences are seen in action |
 
@@ -116,7 +117,8 @@ Under `data/`. Runs go to `k<target>_to_k<reduced>/<method>/<target_gen>/` (`<me
 from `dirs.json`; the `<target_gen>` level only when a generator is named). Searches
 and refinements have their own top level (`grid_search/`, `optuna_search/`,
 `refine/`), each Parquet beside a `<stem>.best.yaml`; `classical/<stem>.parquet` is
-the benchmark of each refinement.
+the benchmark of each refinement. `slsqp/k<target>_to_k<reduced>/<experiment>.parquet`
+is an experiment's SLSQP solve, joined to refinements by `base` and target.
 
 ## Maintaining this file
 
