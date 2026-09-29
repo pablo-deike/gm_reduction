@@ -474,6 +474,7 @@ def _gradient_row(row: dict, experiments: dict, family: str = "gradient") -> dic
     slsqp = family == "slsqp"
     return {
         "stem": row["stem"],
+        "base": row.get("base"),
         "dim": row["dim"],
         "k_target": row["k_target"],
         "k_reduced": row["k_reduced"],
@@ -554,7 +555,9 @@ def unified_experiments(
 
     ``pattern`` is a glob over the refinement stems (``"circle_*"``) or an explicit
     sequence of them. SLSQP rows are per experiment, so they join a refinement through
-    its ``base`` and component counts, and only where they solved the same target. A
+    its ``base`` -- or an experiment named like the search itself -- and component
+    counts, and only where they solved the same target; ``base`` then queries the frame
+    by experiment rather than by search. A
     missing classical or SLSQP file is not an error: that search comes back without
     those rows.
     """
@@ -583,8 +586,9 @@ def unified_experiments(
                 if row["dim"] in targets
             ]
         for base, k_target, k_reduced in {
-            (row["base"], row["k_target"], row["k_reduced"])
+            (name, row["k_target"], row["k_reduced"])
             for row in refined.iter_rows(named=True)
+            for name in (row["base"], stem)
         }:
             slsqp_path = slsqp_dir / f"k{k_target}_to_k{k_reduced}" / f"{base}.parquet"
             if slsqp_path.exists():
