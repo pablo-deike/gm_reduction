@@ -206,6 +206,8 @@ grid_quadrant_hard_moments:
   target_gen: uniform_box
   init_gen: uniform_box
   dims: [2]
+  k_target: 64
+  k_reduced: 8
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard}
     positive:      {type: weights_positive, kind: hard}
@@ -243,24 +245,8 @@ circle_runalls_warm_start:
   init_gen: init_spread
   warm_start: runnalls
   dims: [2]
-  constraints:
-    sum_one:       {type: sum_to_one,       kind: hard}
-    positive:      {type: weights_positive, kind: hard}
-    first_moment:  {type: first_moment,     kind: hard}
-    second_moment: {type: second_moment,    kind: hard}
-
-sphere_runalls_warm_start:
-  title: 'Circular Target from a Runnalls Warm Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
-  subdir: augmented 
-  stem: reduction_circle_runnalls_warm
-  n_steps: 200
-  loss_fns: [l2, cs]
-  augmented: true
-  solver: adam 
-  target_gen: demo_sphere 
-  init_gen: init_spread
-  warm_start: runnalls
-  dims: [3, 4, 5]
+  k_target: 100
+  k_reduced: 10
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard}
     positive:      {type: weights_positive, kind: hard}
@@ -318,6 +304,8 @@ circle_cold_start:
   target_gen: demo_circle
   init_gen: init_spread
   dims: [2]
+  k_target: 100
+  k_reduced: 10
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard}
     positive:      {type: weights_positive, kind: hard}
@@ -445,6 +433,27 @@ circle_convex_weights_lagrangian_lbfgs:
     sum_one:  {type: sum_to_one,       kind: hard}
     positive: {type: weights_positive, kind: hard}
 
+# --- circle, 100 -> 10: the convex weights-only problem, Runnalls warm start ---
+
+circle_runalls_warm_start_convex_weights:
+  title: 'Circular Target from a Runnalls Warm Start, Convex Weights-Only Reduction — Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lagrangian
+  stem: reduction_circle_runnalls_warm_convex_weights
+  n_steps: 100
+  loss_fns: [l2, cs]
+  trainable: [weights]
+  target_gen: demo_circle
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [2]
+  k_target: 100
+  k_reduced: 10
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard, equality: true}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
 # --- circle, 100 -> 10: soft moment matching --------------------------------
 # The Runnalls-warm-started circle with the moments moved from hard constraints to
 # penalties; the weights stay hard. Optimizer x Lagrangian, as for the hard runs.
@@ -520,3 +529,67 @@ circle_soft_moments_lagrangian_lbfgs:
     positive:      {type: weights_positive, kind: hard}
     first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
     second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
+
+## --- high components circle, 500 -> 10 -----------
+
+circle_runalls_warm_start_high_dimensions:
+  title: 'Circular Target from a Runnalls Warm Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented
+  stem: reduction_circle_runnalls_warm_high_dimensions
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: adam 
+  target_gen: demo_circle
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [2]
+  k_target: 500
+  k_reduced: 10
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+## --- sphere, 100 -> 10: Runnalls warm start -----------------------------------
+
+sphere_runalls_warm_start:
+  title: 'Circular Target from a Runnalls Warm Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented 
+  stem: reduction_circle_runnalls_warm
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: adam 
+  target_gen: demo_sphere 
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [3, 4, 5]
+  k_target: 100
+  k_reduced: 10
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+## --- sphere, 100 -> 10: Runnalls cold start----------------------
+sphere_cold_start:
+  title: 'Circular Target from a Cold Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented
+  stem: reduction_circle_cold
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: adam
+  target_gen: demo_sphere
+  init_gen: init_spread
+  dims: [3, 4, 5]
+  k_target: 100
+  k_reduced: 10
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}

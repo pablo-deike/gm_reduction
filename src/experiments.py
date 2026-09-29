@@ -40,6 +40,8 @@ Schema of one manifest entry::
       penalty_growth_factor: 1.05   # optional, default 1.0 = no rho schedule
       penalty_violation_tolerance: 1.0e-4  # optional, default 1e-4
       dims: [1, 2, 3]               # optional, default [1, 2, 3]
+      k_target: 100                 # optional, default 5 (a --k-target flag overrides)
+      k_reduced: 10                 # optional, default 2 (a --k-reduced flag overrides)
       stagnation_window: 3          # optional, default 3; early-stop window (src.run --stagnation-window overrides)
       target_gen: demo_circle       # optional, a generators.yaml name; default: GaussianMixture.random
       init_gen: init_spread         # optional, likewise, for the reduced-GM initialisations
@@ -217,6 +219,10 @@ class ExperimentSpec:
     # historical behaviour; ``[weights]`` freezes the means and covariances, which
     # is the convex weights-only problem.
     trainable: list[str] | None = None
+    # Component counts of the target and the reduced GM. A driver's `--k-target` /
+    # `--k-reduced` overrides them; a search resolves its own (`src.search_core`).
+    k_target: int = DEFAULT_K_TARGET
+    k_reduced: int = DEFAULT_K_REDUCED
 
     def __post_init__(self) -> None:
         if self.solver not in SOLVERS:

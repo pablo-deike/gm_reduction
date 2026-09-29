@@ -88,7 +88,7 @@ _CONSTRAINT_VIOLATION_FORMULAS: dict[str, dict[str, str]] = {
 #: whole curve.
 METRIC_LABELS: dict[str, str] = {
     "final_nise": "NISE",
-    "final_normalized_cs": "Normalized Cauchy-Schwarz divergence",
+    # "final_normalized_cs": "Normalized Cauchy-Schwarz divergence",
     "final_mean_mahalanobis": "Mean's Mahalanobis distance",
     "final_cov_riemannian": "Covariance's Riemannian distance",
 }
@@ -106,6 +106,7 @@ HISTORY_METRIC_LABELS: dict[str, str] = {
 ROOT = Path(__file__).parent.parent
 REFINE_DIR = ROOT / "data" / "refine"
 CLASSICAL_DIR = ROOT / "data" / "classical"
+SLSQP_DIR = ROOT / "data" / "slsqp"
 
 
 def _loss_fn_label(loss_fn: str) -> str:
@@ -448,7 +449,7 @@ def plot_all_constraints_grid(
 # ---------------------------------------------------------------------------
 
 
-def _gradient_row(row: dict, experiments: dict) -> dict:
+def _gradient_row(row: dict, experiments: dict, family: str = "gradient") -> dict:
     """One refined gradient run, renamed into the shared columns.
 
     Every value is the one ``src.refine`` wrote: ``final_*`` for the iterate the row
@@ -461,24 +462,29 @@ def _gradient_row(row: dict, experiments: dict) -> dict:
     a search varies learning rates and penalty coefficients, never the solver or a
     constraint's kind, so they describe the run and save every notebook its own table
     of stems.
+
+    ``family="slsqp"`` reads a ``src.run_slsqp`` row, which shares the schema: its
+    solver is SLSQP rather than the base's, and it has no Lagrangian to augment.
     """
     reduced = row.get("final_params") or row["finals"][row["best_init"]]
     loss = SHORT_LOSS[row["loss_fn"]]
     is_cs = loss == "cs"
     spec = experiments.get(row.get("base"))
     kinds = {} if spec is None else spec.constraints
+    slsqp = family == "slsqp"
     return {
         "stem": row["stem"],
+        "base": row.get("base"),
         "dim": row["dim"],
         "k_target": row["k_target"],
         "k_reduced": row["k_reduced"],
-        "family": "gradient",
-        "method": f"gradient ({loss})",
+        "family": family,
+        "method": f"{family} ({loss})",
         "loss": loss,
         "loss_fn": row["loss_fn"],
         "iterate": "best" if row.get("final_params") else "last",
-        "solver": None if spec is None else spec.solver,
-        "augmented": None if spec is None else spec.augmented,
+        "solver": "slsqp" if slsqp else None if spec is None else spec.solver,
+        "augmented": None if slsqp or spec is None else spec.augmented,
         "start": row.get("warm_start") or "cold",
         "trainable": ", ".join(row["trainable"]) if row.get("trainable") else "all",
         "hard": ", ".join(n for n, c in kinds.items() if c["kind"] == "hard") or None,
@@ -536,18 +542,24 @@ def unified_experiments(
     *,
     refine_dir: Path = REFINE_DIR,
     classical_dir: Path = CLASSICAL_DIR,
+    slsqp_dir: Path = SLSQP_DIR,
 ) -> pl.DataFrame:
-    """Every refined run, and every classical benchmark beside it, as one frame.
+    """Every refined run, and every classical and SLSQP benchmark beside it, as one frame.
 
     One row per ``(stem, dim, method)`` under one set of column names, so the same
     filter, the same bar chart and the same :func:`plot_loss_history` work on any
     experiment in any notebook. Nothing is computed: each number is the one its own
     driver wrote (``src.refine`` for the gradient rows, ``src.run_classical`` for the
-    merges), so a metric a run never recorded is null here rather than re-derived.
+    merges, ``src.run_slsqp`` for the ``slsqp`` rows), so a metric a run never recorded
+    is null here rather than re-derived.
 
     ``pattern`` is a glob over the refinement stems (``"circle_*"``) or an explicit
-    sequence of them. A missing classical file is not an error: that search comes back
-    as its gradient rows alone.
+    sequence of them. SLSQP rows are per experiment, so they join a refinement through
+    its ``base`` -- or an experiment named like the search itself -- and component
+    counts, and only where they solved the same target; ``base`` then queries the frame
+    by experiment rather than by search. A
+    missing classical or SLSQP file is not an error: that search comes back without
+    those rows.
     """
     stems = (
         sorted(path.stem for path in refine_dir.glob(f"{pattern}.parquet"))
@@ -573,6 +585,18 @@ def unified_experiments(
                 for row in classical.iter_rows(named=True)
                 if row["dim"] in targets
             ]
+        for base, k_target, k_reduced in {
+            (name, row["k_target"], row["k_reduced"])
+            for row in refined.iter_rows(named=True)
+            for name in (row["base"], stem)
+        }:
+            slsqp_path = slsqp_dir / f"k{k_target}_to_k{k_reduced}" / f"{base}.parquet"
+            if slsqp_path.exists():
+                rows += [
+                    {**_gradient_row(row, experiments, family="slsqp"), "stem": stem}
+                    for row in pl.read_parquet(slsqp_path).iter_rows(named=True)
+                    if targets.get(row["dim"]) == row["target"]
+                ]
         frames.append(pl.DataFrame(rows, infer_schema_length=None))
     return pl.concat(frames, how="diagonal_relaxed")
 

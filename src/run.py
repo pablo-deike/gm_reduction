@@ -51,14 +51,19 @@ def _resolve_subdir(key: str) -> str:
 def run_experiment(
     spec: ExperimentSpec,
     *,
-    k_target: int = DEFAULT_K_TARGET,
-    k_reduced: int = DEFAULT_K_REDUCED,
+    k_target: int | None = None,
+    k_reduced: int | None = None,
     n_inits: int = 10,
     dims: list[int] | None = None,
     n_steps: int | None = None,
     stagnation_window: int | None = None,
 ) -> Path:
-    """Run one experiment and save its results (Parquet). Returns the output path."""
+    """Run one experiment and save its results (Parquet). Returns the output path.
+
+    ``k_target`` / ``k_reduced`` default to the experiment's own.
+    """
+    k_target = spec.k_target if k_target is None else k_target
+    k_reduced = spec.k_reduced if k_reduced is None else k_reduced
     if n_steps is not None:
         spec.n_steps = n_steps
     if stagnation_window is not None:
@@ -157,14 +162,16 @@ def _build_parser(experiments: dict[str, ExperimentSpec]) -> argparse.ArgumentPa
     parser.add_argument(
         "--k-target",
         type=int,
-        default=DEFAULT_K_TARGET,
-        help=f"Number of target components (default {DEFAULT_K_TARGET}).",
+        default=None,
+        help="Number of target components (default: the experiment's, else "
+        f"{DEFAULT_K_TARGET}).",
     )
     parser.add_argument(
         "--k-reduced",
         type=int,
-        default=DEFAULT_K_REDUCED,
-        help=f"Number of reduced components (default {DEFAULT_K_REDUCED}).",
+        default=None,
+        help="Number of reduced components (default: the experiment's, else "
+        f"{DEFAULT_K_REDUCED}).",
     )
     return parser
 
