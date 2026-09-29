@@ -1,74 +1,3 @@
-# --- Lagrangian (Adam) ----------------------------------------------------
-
-soft_weight_mean:
-  title: 'Hard Sum-to-One, Soft Weight Positivity and Mean Matching'
-  subdir: lagrangian
-  stem: reduction_soft_weight_mean
-  n_steps: 1000
-  loss_fns: [l2, cs]
-  constraints:
-    sum_one:      {type: sum_to_one,       kind: hard}
-    positive:     {type: weights_positive, kind: soft, lambda: 0.5}
-    first_moment: {type: first_moment,     kind: soft, lambda: 0.5}
-
-weights_only:
-  title: 'Hard Sum-to-One and Weight Positivity, No Soft Constraints'
-  subdir: lagrangian
-  stem: reduction_only_l2_divergence_only_weights_constraints
-  n_steps: 300
-  loss_fns: [l2]
-  constraints:
-    sum_one:  {type: sum_to_one,       kind: hard}
-    positive: {type: weights_positive, kind: hard}
-
-hard_mean:
-  title: 'Hard Sum-to-One, Weight Positivity, and First-Moment Constraints'
-  subdir: lagrangian
-  stem: reduction_hard_mean
-  n_steps: 100
-  loss_fns: [l2, cs]
-  constraints:
-    sum_one:      {type: sum_to_one,       kind: hard}
-    positive:     {type: weights_positive, kind: hard}
-    first_moment: {type: first_moment,     kind: hard}
-
-hard_moments:
-  title: 'Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
-  subdir: lagrangian
-  stem: reduction_hard_moments
-  n_steps: 100
-  loss_fns: [l2, cs]
-  augmented: true
-  constraints:
-    sum_one:       {type: sum_to_one,       kind: hard}
-    positive:      {type: weights_positive, kind: hard}
-    first_moment:  {type: first_moment,     kind: hard}
-    second_moment: {type: second_moment,    kind: hard}
-
-hard_weight_soft_moments:
-  title: 'Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
-  subdir: lagrangian
-  stem: reduction_hard_weight_soft_moments
-  n_steps: 100
-  loss_fns: [l2, cs]
-  constraints:
-    sum_one:       {type: sum_to_one,       kind: hard, equality: true}
-    positive:      {type: weights_positive, kind: hard}
-    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
-    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
-
-hard_weight_soft_mean:
-  title: 'Hard Sum-to-One and Weight Positivity, Soft Mean Matching'
-  subdir: lagrangian
-  stem: reduction_hard_weight_soft_mean
-  n_steps: 50
-  loss_fns: [l2, cs]
-  lr_primal: 0.01
-  constraints:
-    sum_one:      {type: sum_to_one,       kind: hard}
-    positive:     {type: weights_positive, kind: hard}
-    first_moment: {type: first_moment,     kind: soft, lambda: 1.0}
-
 # --- Augmented Lagrangian (Adam) ------------------------------------------
 
 augmented_hard_weight_soft_moments:
@@ -77,49 +6,6 @@ augmented_hard_weight_soft_moments:
   stem: reduction_augmented_hard_weight_soft_moments
   n_steps: 50
   loss_fns: [l2, cs]
-  augmented: true
-  lr_primal: 0.01
-  penalty_coefficient: 1.0
-  constraints:
-    sum_one:       {type: sum_to_one,       kind: hard}
-    positive:      {type: weights_positive, kind: hard}
-    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
-    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
-
-# --- Deep training (1000 steps, L2 only) ----------------------------------
-
-deep_all_soft:
-  title: '— Soft Sum-to-One and Weight Positivity, Mean and Covariance Matching'
-  subdir: deep_training_l2
-  stem: reduction_all_soft_moments
-  n_steps: 1000
-  loss_fns: [l2]
-  lr_primal: 0.01
-  constraints:
-    weights_sum_to_one: {type: sum_to_one,       kind: soft, lambda: 1.0}
-    weights_positive:   {type: weights_positive, kind: soft, lambda: 1.0}
-    first_moment:       {type: first_moment,     kind: soft, lambda: 1.0}
-    second_moment:      {type: second_moment,    kind: soft, lambda: 1.0}
-
-deep_hard_weight_soft_moments:
-  title: '— Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Matching'
-  subdir: deep_training_l2
-  stem: reduction_hard_weight_soft_moments_l2
-  n_steps: 1000
-  loss_fns: [l2]
-  lr_primal: 0.01
-  constraints:
-    sum_one:       {type: sum_to_one,       kind: hard}
-    positive:      {type: weights_positive, kind: hard}
-    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
-    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
-
-deep_augmented_hard_weight_soft_moments:
-  title: 'Augmented Lagrangian — Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Matching'
-  subdir: deep_training_l2
-  stem: reduction_augmented_hard_weight_soft_moments_l2
-  n_steps: 1000
-  loss_fns: [l2]
   augmented: true
   lr_primal: 0.01
   penalty_coefficient: 1.0
@@ -237,35 +123,6 @@ lbfgs_hard_weight_hard_moments_cs:
     first_moment:  {type: first_moment,     kind: hard}
     second_moment: {type: second_moment,    kind: hard}
 
-
-lbfgs_augmented_softmax_weight_hard_moments_l2:
-  title: 'Augmented Lagrangian with L2 divergence. Weights and moments hard constraints'
-  subdir: lbfgs
-  stem: reduction_augmented_softmax_weight_hard_moments_l2
-  n_steps: 50
-  loss_fns: [l2]
-  solver: lbfgs_softmax
-  augmented: true
-  lr_primal: 0.01
-  penalty_coefficient: 1.0
-  constraints:
-    first_moment:  {type: first_moment,     kind: hard}
-    second_moment: {type: second_moment,    kind: hard}
-
-lbfgs_softmax_weight_hard_moments_l2:
-  title: 'Lagrangian with L2 divergence. Weights and moments hard constraints'
-  subdir: lbfgs
-  stem: reduction_softmax_weight_hard_moments_l2
-  n_steps: 50
-  loss_fns: [l2]
-  solver: lbfgs_softmax
-  augmented: false 
-  lr_primal: 0.01
-  penalty_coefficient: 1.0
-  constraints:
-    first_moment:  {type: first_moment,     kind: hard}
-    second_moment: {type: second_moment,    kind: hard}
-
 convex_weights_adam:
   title: 'Convex Weights-Only Reduction (Adam) — Hard Sum-to-One and Weight Positivity'
   subdir: lagrangian
@@ -295,38 +152,6 @@ convex_weights_lbfgs:
     positive: {type: weights_positive, kind: hard}
 
 # --- generated data (see generators.yaml) ----------------------------------
-
-shaped_hard_moments:
-  title: 'Shaped Target (line / circle), Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
-  subdir: lagrangian
-  stem: reduction_hard_moments
-  n_steps: 100
-  loss_fns: [l2, cs]
-  augmented: true
-  target_gen: demo_circle
-  init_gen: init_spread
-  dims: [2, 3]
-  constraints:
-    sum_one:       {type: sum_to_one,       kind: hard}
-    positive:      {type: weights_positive, kind: hard}
-    first_moment:  {type: first_moment,     kind: hard}
-    second_moment: {type: second_moment,    kind: hard}
-
-hexagon_hard_weight_soft_moments:
-  title: 'Hexagonal Target, Hard Sum-to-One and Weight Positivity, Soft Mean and Covariance Penalties'
-  subdir: lagrangian
-  stem: reduction_hard_weight_soft_moments
-  n_steps: 100
-  loss_fns: [l2, cs]
-  target_gen: demo_hexagon
-  init_gen: init_spread
-  dims: [2]
-  constraints:
-    sum_one:       {type: sum_to_one,       kind: hard, equality: true}
-    positive:      {type: weights_positive, kind: hard}
-    first_moment:  {type: first_moment,     kind: soft, lambda: 1.0}
-    second_moment: {type: second_moment,    kind: soft, lambda: 1.0}
-
 grid_quadrant_hard_moments_lbfgs:
   title: 'Uniform-Box Grid Target from the Quadrant Moment-Matched Initialisation, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
   subdir: lbfgs 

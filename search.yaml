@@ -1,58 +1,3 @@
-# GM-reduction hyperparameter search manifest.
-#
-# Each top-level key is a search name (run via `python -m src.grid_search <name>`).
-# `base` names an entry in experiments.yaml; every other field overrides that
-# experiment for the duration of the search. `grid` lists the values to try per
-# hyperparameter and the search is the cartesian product of them — but axes that
-# cannot affect the base experiment are pruned first (`--dry-run` shows which):
-#
-#   lr_dual                    kept only if the base has a hard constraint
-#   max_iter, history_size     kept only if the base solver is an LBFGS one
-#   penalty_coefficient        kept only if the base is `augmented` and has a hard constraint
-#   penalty_growth_factor      same condition (it schedules that penalty)
-#   penalty_violation_tolerance  same, and also dropped when every growth factor is 1.0
-#   lambda                     kept only if the base has a soft constraint
-#   target_gen, init_gen       never pruned; generators.yaml names (null = the
-#                              historical GaussianMixture.random draw). Searching
-#                              these compares *problems*, not hyperparameters, so
-#                              those trials are not paired the way the others are.
-#
-# An axis is either a list of values or a {low, high, log} range. Lists work under
-# both drivers; ranges are sampled, so they only work under
-# `python -m src.optuna_search` (the grid driver rejects them by name). An Optuna
-# entry also takes `sampler` (tpe / random), `n_trials` per (dim, loss_fn) study and
-# `feasibility_tolerance`. The objective is the final divergence plus, for a base with
-# soft constraints, each final soft penalty weighted by the *base's* lambda (fixed
-# across trials, so a lambda search cannot win by shrinking its own penalty).
-#
-# A top-level key starting with `_` is not a search but a YAML anchor block, so several
-# searches can share one axis space instead of repeating it and drifting apart.
-#
-# `lambda` is either a flat list (one axis, applied to every soft constraint) or a
-# map {constraint_name: [...]} (one axis per named constraint, using the constraint
-# keys from experiments.yaml).
-#
-# Searches are meant to be *short*: lower `n_steps` and `n_inits` than the real run,
-# and `stagnation_window: 0` to switch early stopping off so every trial gets the
-# same budget and the curves are comparable.
-#
-# Results go to data/grid_search/<stem>.parquet — data only, no figures.
-
-lbfgs_moments_tuning:
-  base: lbfgs_hard_weight_soft_moments_l2
-  n_steps: 20            # the real run uses 50
-  n_inits: 3             # the real run uses 10
-  dims: [1, 2]
-  loss_fns: [l2]
-  stagnation_window: 0
-  grid:
-    lr_primal:           [0.001, 0.01, 0.1]
-    lr_dual:             [0.001, 0.01, 0.1]
-    max_iter:            [5, 10, 20]
-    history_size:        [5, 10, 20]
-    penalty_coefficient: [0.1, 1.0, 10.0]
-    lambda:              [0.1, 1.0, 10.0]   # every soft constraint together
-
 lbfgs_smoke_tuning:
   base: lbfgs_hard_weight_soft_moments_l2
   n_steps: 20            # the real run uses 50
@@ -80,43 +25,9 @@ adam_smoke_tuning:
     max_iter:            [5, 10]
     history_size:        [5, 10, 20]
     penalty_coefficient: [0.1, 1.0, 10.0]
-# Targets KNOWN_ISSUES.md section 3: hard weight constraints not binding for
-# jr2/cs. Only lr_primal / lr_dual / penalty_coefficient survive pruning here
-# (adam solver, no soft constraints).
-adam_hard_moments_dual_tuning:
-  base: hard_moments
-  n_steps: 50
-  n_inits: 3
-  dims: [1, 3]
-  loss_fns: [l2, cs]
-  stagnation_window: 0
-  grid:
-    lr_primal:           [0.001, 0.01]
-    lr_dual:             [0.001, 0.01, 0.1, 1.0]
-    penalty_coefficient: [0.1, 1.0, 10.0]
 
-# Per-constraint lambda form: one axis per named soft constraint.
-adam_soft_moments_lambda_tuning:
-  base: hard_weight_soft_moments
-  n_steps: 50
-  n_inits: 3
-  dims: [1, 2]
-  loss_fns: [l2, cs]
-  stagnation_window: 0
-  grid:
-    lr_primal: [0.001, 0.01]
-    lr_dual:   [0.01, 0.1]
-    lambda:
-      first_moment:  [0.5, 1.0, 5.0]
-      second_moment: [0.5, 1.0, 5.0]
 
 # The rho schedule (Nocedal & Wright Alg. 17.4, via Cooper's multiplicative updater):
-# rho is multiplied by `penalty_growth_factor` on every step where the constraint is
-# still violated by more than `penalty_violation_tolerance`, and left alone once it
-# is satisfied. `penalty_growth_factor: 1.0` is a constant rho — the old behaviour —
-# so this grid brackets "no schedule" against progressively faster growth. Targets
-# KNOWN_ISSUES.md section 3: a constant rho may simply never get large enough to make
-# the weight constraints bind.
 penalty_schedule_tuning:
   base: hard_moments
   n_steps: 100
@@ -130,11 +41,6 @@ penalty_schedule_tuning:
     penalty_violation_tolerance: [1.0e-4, 1.0e-2]
     lr_dual:                     [0.01, 0.1]
 
-# Optuna/TPE over continuous ranges: the same knobs as penalty_schedule_tuning above,
-# but sampled on a log scale rather than pinned to two or four fixed points. TPE
-# minimises the final divergence while Optuna's constraints_func keeps it honest about
-# the hard weight/moment constraints, so an infeasible configuration cannot "win" by
-# abandoning the simplex. One study per (dim, loss_fn).
 penalty_schedule_optuna:
   base: hard_moments
   sampler: tpe
