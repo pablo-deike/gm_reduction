@@ -36,6 +36,7 @@ Schema of one manifest entry::
       lr_dual: 0.01                 # optional, default 1e-2 (hard constraints only)
       max_iter: 10                  # optional, default 10 (LBFGS solvers only)
       history_size: 10              # optional, default 10 (LBFGS solvers only)
+      slsqp_max_iter: 2000          # optional, default 1000 (src.run_slsqp only; --max-iter overrides)
       penalty_coefficient: 1.0      # optional, default 1.0 (initial rho)
       penalty_growth_factor: 1.05   # optional, default 1.0 = no rho schedule
       penalty_violation_tolerance: 1.0e-4  # optional, default 1e-4
@@ -223,6 +224,9 @@ class ExperimentSpec:
     # `--k-reduced` overrides them; a search resolves its own (`src.search_core`).
     k_target: int = DEFAULT_K_TARGET
     k_reduced: int = DEFAULT_K_REDUCED
+    # SLSQP iteration cap for `src.run_slsqp`; ``None`` means its default. Not
+    # ``max_iter``, which is LBFGS's inner loop and a search axis.
+    slsqp_max_iter: int | None = None
 
     def __post_init__(self) -> None:
         if self.solver not in SOLVERS:

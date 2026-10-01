@@ -4,7 +4,9 @@ Runs an ``experiments.yaml`` entry as :mod:`src.run` does, with
 :func:`src.training.run_training_slsqp` in place of the gradient loop. ``run_grid``
 draws the target and the starts from the same seed, so a search or refinement of the
 same experiment at the same ``k_target``/``k_reduced`` saw the same target. Nothing has
-to be trained first, and there is nothing to tune, so there is one step.
+to be trained first, and there is nothing to tune, so there is one step. The iteration
+cap is the experiment's ``slsqp_max_iter`` (default :data:`DEFAULT_MAX_ITER`), which
+``--max-iter`` overrides.
 
 An experiment with a soft constraint is refused, since a penalty stands in for a
 constraint only a gradient method cannot hold. So is one with softmax weights, whose
@@ -151,15 +153,17 @@ def run_slsqp(  # noqa: PLR0913
     n_inits: int,
     dims: list[int] | None,
     loss_fns: list[str] | None,
-    max_iter: int,
+    max_iter: int | None,
     ftol: float,
 ) -> Path:
     """Solve every ``(dim, loss_fn)`` cell of ``spec`` and write its rows. Returns the path.
 
-    ``k_target`` / ``k_reduced`` default to the experiment's own.
+    ``k_target`` / ``k_reduced`` / ``max_iter`` default to the experiment's own.
     """
     k_target = spec.k_target if k_target is None else k_target
     k_reduced = spec.k_reduced if k_reduced is None else k_reduced
+    if max_iter is None:
+        max_iter = spec.slsqp_max_iter or DEFAULT_MAX_ITER
     spec.n_steps = max_iter + 1
     run_dims = dims or spec.dims
     losses = [LOSS_FNS[name] for name in loss_fns] if loss_fns else spec.loss_callables
@@ -248,8 +252,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-iter",
         type=int,
-        default=DEFAULT_MAX_ITER,
-        help=f"SLSQP iteration cap (default {DEFAULT_MAX_ITER}).",
+        default=None,
+        help="SLSQP iteration cap (default: the experiment's slsqp_max_iter, else "
+        f"{DEFAULT_MAX_ITER}).",
     )
     parser.add_argument(
         "--ftol",

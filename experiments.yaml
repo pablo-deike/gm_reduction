@@ -593,3 +593,94 @@ sphere_cold_start:
     positive:      {type: weights_positive, kind: hard}
     first_moment:  {type: first_moment,     kind: hard}
     second_moment: {type: second_moment,    kind: hard}
+
+## --- sphere, 100 -> 10, dim 4 only: SLSQP with a longer iteration cap ---------
+# The two sphere entries above at dim 4, under their own names so an SLSQP re-run
+# with a longer iteration cap (`slsqp_max_iter`) writes its own Parquet. Only L2, the
+# loss that hit the 1000-iteration cap; CS is read from the dims [3, 4, 5] runs.
+# Targets and cold starts are seeded per dim, so they match those runs.
+
+sphere_runalls_warm_start_dim4:
+  title: 'Spherical Target from a Runnalls Warm Start in Dimension 4, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented
+  stem: reduction_sphere_runnalls_warm_dim4
+  n_steps: 200
+  loss_fns: [l2]
+  augmented: true
+  solver: adam
+  target_gen: demo_sphere
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [4]
+  slsqp_max_iter: 2000
+  k_target: 100
+  k_reduced: 10
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+sphere_cold_start_dim4:
+  title: 'Spherical Target from a Cold Start in Dimension 4, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented
+  stem: reduction_sphere_cold_dim4
+  n_steps: 200
+  loss_fns: [l2]
+  augmented: true
+  solver: adam
+  target_gen: demo_sphere
+  init_gen: init_spread
+  dims: [4]
+  slsqp_max_iter: 2000
+  k_target: 100
+  k_reduced: 10
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+## --- sphere, 100 -> 10, dim 5 only: SLSQP with a longer iteration cap ---------
+# As the dim 4 pair above, at dim 5.
+
+sphere_runalls_warm_start_dim5:
+  title: 'Spherical Target from a Runnalls Warm Start in Dimension 5, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented
+  stem: reduction_sphere_runnalls_warm_dim5
+  n_steps: 200
+  loss_fns: [l2]
+  augmented: true
+  solver: adam
+  target_gen: demo_sphere
+  init_gen: init_spread
+  warm_start: runnalls
+  dims: [5]
+  slsqp_max_iter: 2000
+  k_target: 100
+  k_reduced: 10
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+sphere_cold_start_dim5:
+  title: 'Spherical Target from a Cold Start in Dimension 5, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented
+  stem: reduction_sphere_cold_dim5
+  n_steps: 200
+  loss_fns: [l2]
+  augmented: true
+  solver: adam
+  target_gen: demo_sphere
+  init_gen: init_spread
+  dims: [5]
+  slsqp_max_iter: 2000
+  k_target: 100
+  k_reduced: 10
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
