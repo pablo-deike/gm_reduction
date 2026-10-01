@@ -190,6 +190,8 @@ grid_quadrant_hard_moments_lbfgs:
   target_gen: uniform_box
   init_gen: uniform_box
   dims: [2]
+  k_target: 64
+  k_reduced: 4
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard}
     positive:      {type: weights_positive, kind: hard}
@@ -207,7 +209,44 @@ grid_quadrant_hard_moments:
   init_gen: uniform_box
   dims: [2]
   k_target: 64
-  k_reduced: 8
+  k_reduced: 4
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+grid_random_hard_moments_lbfgs:
+  title: 'Uniform-Box Grid Target from a Random Initialisation, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_grid_random_hard_moments
+  n_steps: 50
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: lbfgs
+  target_gen: uniform_box
+  init_gen: init_spread
+  dims: [2]
+  k_target: 64
+  k_reduced: 4
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+grid_random_hard_moments:
+  title: 'Uniform-Box Grid Target from a Random Initialisation, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented
+  stem: reduction_grid_random_hard_moments
+  n_steps: 50
+  loss_fns: [l2, cs]
+  augmented: true
+  target_gen: uniform_box
+  init_gen: init_spread
+  dims: [2]
+  k_target: 64
+  k_reduced: 4
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard}
     positive:      {type: weights_positive, kind: hard}
@@ -677,6 +716,25 @@ sphere_cold_start_dim5:
   init_gen: init_spread
   dims: [5]
   slsqp_max_iter: 2000
+  k_target: 100
+  k_reduced: 10
+  constraints:
+    sum_one:       {type: sum_to_one,       kind: hard}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+cube_cold_start:
+  title: 'Cube Target from a Cold Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: augmented
+  stem: reduction_cube_cold
+  n_steps: 200
+  loss_fns: [l2, cs]
+  augmented: true
+  solver: adam
+  target_gen: demo_cube
+  init_gen: init_spread
+  dims: [2, 3, 4]
   k_target: 100
   k_reduced: 10
   constraints:

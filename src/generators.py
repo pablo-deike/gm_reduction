@@ -276,9 +276,11 @@ def _grid_gm(k: int, dim: int, side: float) -> GaussianMixture:
     Deliberately independent of the ``x = r u`` placement above: ``region``,
     ``fill``, ``spacing`` and the ``jitter`` / ``std_range`` / ``weight_range``
     limits play no part, and the build is deterministic, so ``seed`` is unused.
-    ``k`` is assumed to be a perfect ``dim``-th power.
+    ``k`` must be a perfect ``dim``-th power.
     """
     m = round(k ** (1.0 / dim))
+    if m**dim != k:
+        raise ValueError(f"grid needs k = m^dim, got k={k}, dim={dim}")
     delta = side / m
     offsets = delta * (np.arange(m) - (m - 1) / 2.0)
     means = np.stack(np.meshgrid(*([offsets] * dim), indexing="ij"), axis=-1)

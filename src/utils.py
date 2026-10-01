@@ -610,13 +610,14 @@ def plot_loss_history(
     title: str | None = None,
     constraint_labels: dict = CONSTRAINT_LABELS,
     broad: bool = False,
+    metric_labels: dict = HISTORY_METRIC_LABELS,
 ):
     """The four panels of one run, from a row of :func:`unified_experiments`.
 
-    The dimensionless panel draws :data:`HISTORY_METRIC_LABELS` -- NISE and the
-    normalized Cauchy-Schwarz divergence -- and *only* those, whatever the run
-    minimised, so two figures of two losses can be read against each other. A metric
-    the row does not carry is left out of the panel.
+    The dimensionless panel draws ``metric_labels`` -- by default
+    :data:`HISTORY_METRIC_LABELS`, NISE and the normalized Cauchy-Schwarz divergence --
+    and *only* those, whatever the run minimised, so two figures of two losses can be
+    read against each other. A metric the row does not carry is left out of the panel.
 
     ``broad`` puts the two divergence panels on a linear axis anchored at zero. A log
     axis rescales itself to whatever range a curve occupies, so one that falls by a
@@ -640,7 +641,7 @@ def plot_loss_history(
 
     metrics = {
         label: curves[column]
-        for column, label in HISTORY_METRIC_LABELS.items()
+        for column, label in metric_labels.items()
         if curves.get(column)
     }
     for label, curve in metrics.items():
