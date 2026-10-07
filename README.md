@@ -99,8 +99,9 @@ uv run python -m src.run_convex_weights
 
 ### Toy problems (notebooks)
 
-Interactive 1-D/2-D demos live in [`notebooks/`](notebooks/) and use the helpers
-in [`src/toy.py`](src/toy.py):
+Interactive 1-D/2-D demos live in [`notebooks/`](notebooks/). `toy_reduction.ipynb`
+draws the `src.run_slsqp` solves of the `toy_*` entries of `experiments.yaml` as
+densities, with the plots in [`src/toy.py`](src/toy.py):
 
 ```bash
 uv run jupyter lab notebooks/toy_reduction.ipynb

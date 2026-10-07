@@ -23,6 +23,12 @@ Written to ``data/slsqp/k<target>_to_k<reduced>/<experiment>.parquet``;
 :func:`src.utils.unified_experiments` joins it to every refinement whose ``base`` is
 that experiment and whose target it shares.
 
+An experiment with ``slsqp_record_path: true`` also writes ``<experiment>.path.parquet``
+beside it (:func:`path_rows`): every iterate of each cell's reported start -- the mixture
+and its own divergence, NISE and moment distances -- so a figure can follow the reduced
+mixture step by step. Its last step is the row's ``final_params``. Its own schema, not
+``src.results_io``'s: one row per ``(dim, loss_fn, step)``.
+
 Usage::
 
     uv run python -m src.run_slsqp --list
@@ -79,6 +85,38 @@ def _params(spec: ExperimentSpec) -> dict:
     }
 
 
+def best_init(runs: list[TrainingHistory]) -> int:
+    """The start a row reports: a successful termination first, then the lowest final divergence."""
+    return min(
+        range(len(runs)),
+        key=lambda i: (not runs[i].solver_result["success"], runs[i].divergence[-1]),
+    )
+
+
+def path_rows(
+    experiment: str, dim: int, loss_fn: str, history: TrainingHistory
+) -> list[dict]:
+    """Every iterate of one cell's reported start (:func:`best_init`), one row per step."""
+    run = history.init_histories[best_init(history.init_histories)]
+    return [
+        {
+            "experiment": experiment,
+            "dim": dim,
+            "loss_fn": loss_fn,
+            "step": step,
+            "divergence": run.divergence[step],
+            "nise": run.nise[step],
+            "mean_mahalanobis": run.mean_mahalanobis[step],
+            "cov_riemannian": run.cov_riemannian[step],
+            **{
+                key: run.snapshots[step][key]
+                for key in ("weights", "means", "covariances")
+            },
+        }
+        for step in range(run.steps_run)
+    ]
+
+
 def slsqp_row(  # noqa: PLR0913
     identity: dict,
     spec: ExperimentSpec,
@@ -89,10 +127,7 @@ def slsqp_row(  # noqa: PLR0913
 ) -> dict:
     """One cell's row, its ``final_*`` columns taken from the best start's last iterate."""
     runs = history.init_histories
-    best = min(
-        range(len(runs)),
-        key=lambda i: (not runs[i].solver_result["success"], runs[i].divergence[-1]),
-    )
+    best = best_init(runs)
     run = runs[best]
     history.steps_run = max(r.steps_run for r in runs)
     trim(history)
@@ -168,11 +203,18 @@ def run_slsqp(  # noqa: PLR0913
     run_dims = dims or spec.dims
     losses = [LOSS_FNS[name] for name in loss_fns] if loss_fns else spec.loss_callables
     make_config = make_config_factory(spec, k_reduced=k_reduced)
+
+    def make_run_config(dim: int, loss_fn: str | None = None):
+        config = make_config(dim, loss_fn)
+        if spec.slsqp_record_path:
+            config.snapshot_steps = list(range(spec.n_steps))
+        return config
+
     print(f"\n=== {spec.name} (slsqp, max_iter={max_iter}, ftol={ftol:g}) ===")
     results = run_grid(
         run_dims,
         losses,
-        make_config,
+        make_run_config,
         k_target=k_target,
         k_reduced=k_reduced,
         fn_run=partial(run_training_slsqp, ftol=ftol),
@@ -205,6 +247,16 @@ def run_slsqp(  # noqa: PLR0913
     pl.DataFrame(rows, infer_schema_length=None).with_columns(
         pl.col("error").cast(pl.Utf8)
     ).write_parquet(path)
+    if spec.slsqp_record_path:
+        steps = [
+            step
+            for (dim, loss_fn), history in results.items()
+            for step in path_rows(spec.name, dim, loss_fn, history)
+        ]
+        pl.DataFrame(steps, infer_schema_length=None).write_parquet(
+            path.with_suffix(".path.parquet")
+        )
+        print(f"Saved the reported starts' paths: {path.with_suffix('.path.parquet')}")
     return path
 
 

@@ -1,10 +1,11 @@
-r"""Benchmark a refinement against the classical reductions of Crouse et al. (FUSION 2011).
+r"""Benchmark a refinement or an SLSQP solve against the classical reductions of Crouse et al.
 
 For every ``dim`` of a refinement, the target GM stored on the refined row is reduced
 to ``k_reduced`` components with Runnalls, COWA and GMRC (``src/reduction/``). It is the
 *identical* mixture the search and the refinement trained against, read from the row
 rather than regenerated, so the gradient result and the classical one answer one
-problem.
+problem. ``--experiments`` does the same for an ``experiments.yaml`` entry solved by
+:mod:`src.run_slsqp`, reading the target from its rows.
 
 The classical methods minimise ISE only, so they are scored in ISE and NISE, never per
 training ``loss_fn``. A row per ``(dim, method)`` records:
@@ -20,15 +21,18 @@ training ``loss_fn``. A row per ``(dim, method)`` records:
 This is its own schema, not ``src.results_io``'s: a one-shot reduction has no curves,
 no hyperparameters and no trials. ``src.refine`` calls :func:`classical_rows` after it
 writes, so every refinement leaves ``data/classical/<stem>.parquet`` beside it; this CLI
-reruns the benchmark on an existing refinement.
+reruns the benchmark on an existing refinement. An SLSQP solve's benchmark goes to
+``data/classical/k<target>_to_k<reduced>/<experiment>.parquet``, mirroring
+``data/slsqp/``, with a null ``search``.
 
 Component counts come from the search (:func:`src.search_core.load_searches` resolves
-them: search, then the base's generators, then the defaults).
+them: search, then the base's generators, then the defaults), or from the experiment.
 
 Usage::
 
     uv run python -m src.run_classical --list
     uv run python -m src.run_classical grid_quadrant_optuna
+    uv run python -m src.run_classical --experiments toy_line_moments toy_circle_moments
 """
 
 from __future__ import annotations
@@ -46,14 +50,16 @@ from gmtorch import GaussianMixture
 from src.moments import moment_distances, overall_moments, target_reference
 from src.reduction import cowa, gmrc, nise, runnalls_reduce
 from src.reduction.ise import j_s
+from src.experiments import load_experiments
 from src.reduction.params import mixture_params, to_mixture
-from src.search_core import ROOT, SearchSpec, load_searches
+from src.search_core import ROOT, load_searches
 
 DATA_DIR = ROOT / "data" / "classical"
 
-# Where `src.refine` writes, mirrored rather than imported so that `src.refine` can
-# import this module.
+# Where `src.refine` and `src.run_slsqp` write, mirrored rather than imported so that
+# `src.refine` (which `src.run_slsqp` imports) can import this module.
 SOURCE_DIR = ROOT / "data" / "refine"
+SLSQP_DIR = ROOT / "data" / "slsqp"
 
 # The methods, each with its defaults: target and component count in, reduced GM out.
 METHODS: dict[str, Callable[[GaussianMixture, int], GaussianMixture]] = {
@@ -95,16 +101,23 @@ def _score(target: GaussianMixture, reduced: GaussianMixture) -> dict:
     }
 
 
-def classical_rows(
-    refined_rows: list[dict], search: SearchSpec, source: Path
+def classical_rows(  # noqa: PLR0913
+    source_rows: list[dict],
+    *,
+    stem: str,
+    k_target: int,
+    k_reduced: int,
+    source: Path,
+    search: str | None = None,
 ) -> list[dict]:
     """One row per ``(dim, method)``, each reducing the target stored for that ``dim``.
 
-    Every cell of a ``dim`` shares one target (``run_grid`` draws it per ``dim``), so
-    the first row seen for a ``dim`` supplies it.
+    ``source_rows`` are a refinement's or an SLSQP solve's -- the shared row schema,
+    which stores the target. Every cell of a ``dim`` shares one target (``run_grid``
+    draws it per ``dim``), so the first row seen for a ``dim`` supplies it.
     """
     targets = {}
-    for row in refined_rows:
+    for row in source_rows:
         if row.get("target") is not None:
             targets.setdefault(row["dim"], (row["target"], row.get("target_gen")))
 
@@ -112,20 +125,20 @@ def classical_rows(
     for dim, (params, target_gen) in sorted(targets.items()):
         target = _target(params)
         for method, reduce in METHODS.items():
-            print(f"  dim={dim} {method}: k={search.k_target}->{search.k_reduced}")
+            print(f"  dim={dim} {method}: k={k_target}->{k_reduced}")
             common = {
-                "search": search.name,
-                "stem": search.stem,
+                "search": search,
+                "stem": stem,
                 "source": str(source),
                 "method": method,
                 "dim": dim,
-                "k_target": search.k_target,
-                "k_reduced": search.k_reduced,
+                "k_target": k_target,
+                "k_reduced": k_reduced,
                 "target_gen": target_gen,
             }
             start = time.perf_counter()
             try:
-                reduced = reduce(target, search.k_reduced)
+                reduced = reduce(target, k_reduced)
                 seconds = time.perf_counter() - start
                 rows.append(
                     {
@@ -147,14 +160,43 @@ def write_classical(rows: list[dict], stem: str, out: Path | None = None) -> Pat
     """Write the benchmark rows to ``data/classical/<stem>.parquet``. Returns the path."""
     out = out or DATA_DIR / f"{stem}.parquet"
     out.parent.mkdir(parents=True, exist_ok=True)
-    # A failed row lacks the scored keys and `target_gen` may be null throughout, so
-    # infer over every row and pin the string columns.
+    # A failed row lacks the scored keys and `search`, `target_gen` may be null
+    # throughout, so infer over every row and pin the string columns.
     pl.DataFrame(
         rows,
         infer_schema_length=None,
-        schema_overrides={"target_gen": pl.String, "error": pl.String},
+        schema_overrides={
+            "search": pl.String,
+            "target_gen": pl.String,
+            "error": pl.String,
+        },
     ).write_parquet(out)
     return out
+
+
+def benchmark_experiments(names: list[str], parser: argparse.ArgumentParser) -> None:
+    """Benchmark the SLSQP solve of each experiment, at the experiment's component counts."""
+    experiments = load_experiments()
+    unknown = [name for name in names if name not in experiments]
+    if unknown:
+        parser.error(f"unknown experiment(s): {', '.join(unknown)}.")
+    for name in names:
+        spec = experiments[name]
+        cell = f"k{spec.k_target}_to_k{spec.k_reduced}"
+        source = SLSQP_DIR / cell / f"{name}.parquet"
+        if not source.exists():
+            print(f"\n=== {name} === skipped: no SLSQP solve at {source}")
+            continue
+        print(f"\n=== {name} ===\n  source: {source}")
+        rows = classical_rows(
+            list(pl.read_parquet(source).iter_rows(named=True)),
+            stem=name,
+            k_target=spec.k_target,
+            k_reduced=spec.k_reduced,
+            source=source,
+        )
+        out = write_classical(rows, name, DATA_DIR / cell / f"{name}.parquet")
+        print(f"Saved {len(rows)} rows to {out}")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -170,7 +212,18 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--source", type=Path, default=None, help="Refine Parquet to read from."
     )
+    parser.add_argument(
+        "--experiments",
+        nargs="+",
+        default=None,
+        metavar="NAME",
+        help="Benchmark these experiments' SLSQP solves (src.run_slsqp) instead.",
+    )
     args = parser.parse_args(argv)
+
+    if args.experiments:
+        benchmark_experiments(args.experiments, parser)
+        return
 
     if args.list:
         width = max(len(n) for n in searches)
@@ -203,7 +256,12 @@ def main(argv: list[str] | None = None) -> None:
             continue
         print(f"\n=== {search.name} ===\n  source: {source}")
         rows = classical_rows(
-            list(pl.read_parquet(source).iter_rows(named=True)), search, source
+            list(pl.read_parquet(source).iter_rows(named=True)),
+            search=search.name,
+            stem=search.stem,
+            k_target=search.k_target,
+            k_reduced=search.k_reduced,
+            source=source,
         )
         if rows:
             print(f"Saved {len(rows)} rows to {write_classical(rows, search.stem)}")

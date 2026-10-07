@@ -193,7 +193,7 @@ def rebuild(params: dict, tolerance: float):
     result the search itself called feasible can still fail to reconstruct. The drift
     within that tolerance is numerically inevitable — the optimiser is only asked to
     satisfy the constraint to ``tolerance`` — so it is absorbed by clamping and
-    renormalising, exactly as ``src.toy._gm_from_params`` does and for the same reason.
+    renormalising.
 
     Beyond the tolerance nothing is repaired: that is a genuinely off-simplex result,
     renormalising it would silently turn a failure into a different mixture, and the
@@ -852,7 +852,14 @@ def main(argv: list[str] | None = None) -> None:
 
         # The classical benchmark on the same targets, in its own file and schema.
         print("\n  classical reductions (src.run_classical):")
-        classical = classical_rows(rows, search, out)
+        classical = classical_rows(
+            rows,
+            search=search.name,
+            stem=search.stem,
+            k_target=search.k_target,
+            k_reduced=search.k_reduced,
+            source=out,
+        )
         print(
             f"Saved {len(classical)} rows to {write_classical(classical, search.stem)}"
         )

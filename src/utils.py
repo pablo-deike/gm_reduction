@@ -107,7 +107,7 @@ ROOT = Path(__file__).parent.parent
 REFINE_DIR = ROOT / "data" / "refine"
 CLASSICAL_DIR = ROOT / "data" / "classical"
 SLSQP_DIR = ROOT / "data" / "slsqp"
-
+THESIS_IMAGES = ROOT.parent / "6a0593a46c48b8dbaaf80a5c" / "images"
 
 def _loss_fn_label(loss_fn: str) -> str:
     """Display label for a loss-function *name* (e.g. ``"l2_divergence"``)."""
@@ -444,6 +444,9 @@ def plot_all_constraints_grid(
         )
 
 
+def save_figure(fig, name: str) -> None:
+    """Write `fig` to the thesis as `<name>.png`."""
+    fig.savefig(THESIS_IMAGES / f"{name}.png", dpi=300, bbox_inches="tight")
 # ---------------------------------------------------------------------------
 # Unified experiment frames
 # ---------------------------------------------------------------------------

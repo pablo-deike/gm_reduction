@@ -1,71 +1,52 @@
-"""Notebook-facing helpers for single, illustrative GM reductions.
+r"""Plots of single, illustrative GM reductions: the densities themselves, and how they move.
 
-This is the *interactive demo* layer. It exists so the notebooks under
-``notebooks/`` stay thin (cells call these functions instead of embedding logic,
-which keeps them diffable and reviewable). It runs the same training pipeline as
-the batch experiments but serves a different need:
+The batch tooling plots curves averaged over a grid; this module draws the *mixtures*
+-- target against reduced, as a 1-D curve or 2-D contours -- for the toy problems of
+``notebooks/toy_reduction.ipynb``. Nothing here solves anything: the notebook reads what
+``src.run_slsqp`` wrote for the ``toy_*`` entries of ``experiments.yaml``, the reported
+start's every iterate included (``slsqp_record_path``).
 
-* **one** reduction at a time (not an averaged grid over dims x losses x inits),
-* it visualises the **distributions themselves** — target vs. reduced *density*
-  as a 1-D curve or 2-D contours — which the batch tooling never does.
-
-Contrast with ``utils.py``, the batch *engine*: that module runs
-``run_grid`` sweeps and plots averaged *loss curves*; it has no notion of a single
-example or of density plots. Use the manifest + ``src.run`` for real experiments;
-use this module to eyeball what a reduction actually looks like.
+Every mixture is a parameter dict with ``weights``, ``means`` and ``covariances`` -- a
+stored ``target`` or ``final_params`` struct, or one step of a path. Its density is
+evaluated from the dict rather than through ``GaussianMixture``, whose constructor
+rejects the intermediate iterates: SLSQP holds the simplex only to its tolerance, and
+the plot should show the iterate as it is.
 
 Example
 -------
->>> from src.toy import toy_reduction, plot_reduction
->>> target, reduced, history = toy_reduction(dim=1, k_target=5, k_reduced=2)
->>> plot_reduction(target, reduced)              # doctest: +SKIP
+>>> from src.toy import plot_divergence_history, plot_reduction, plot_reduction_evolution
+>>> plot_reduction(row["target"], row["final_params"])  # doctest: +SKIP
+>>> plot_divergence_history(curve, marked_steps=evolution_steps(len(curve)))  # doctest: +SKIP
+>>> plot_reduction_evolution(row["target"], snapshots, curve)  # doctest: +SKIP
 """
-
 from __future__ import annotations
 
-import json
-from collections.abc import Callable
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-import torch
 from matplotlib.lines import Line2D
+from matplotlib.patches import Ellipse
 
 from gmtorch._gaussian_mixture import GaussianMixture
-from gmtorch.divergences import cs_divergence, jr2_divergence, l2_divergence
-from gmtorch.optimizer import sum_to_one_hard, weights_positive_hard
 
-from src import plot_style  # noqa: F401  (registers the thesis font on import)
+from src.plot_style import fill, readable_log_axis  # also registers the thesis font
 from src.generators import load_generators
-from src.training import (
-    TrainingConfig,
-    TrainingHistory,
-    extract_gm_params,
-    run_training,
-    run_training_without_roll,
-)
 
-# Notebook reduction caches live here (plain JSON, regenerable) so re-opening a
-# notebook doesn't re-run every training. Created on demand.
-CHECKPOINT_DIR = Path("data/notebooks")
-
-
-def default_snapshot_steps(n_steps: int, n: int = 5) -> list[int]:
-    """Log-spaced step indices for evolution snapshots (always includes step 0).
-
-    Reductions move fastest early, so the snapshots are spaced logarithmically
-    (denser near the start) rather than uniformly. The final step is not
-    included on purpose — the converged shape is drawn from the returned
-    ``reduced_gm`` instead (see ``plot_reduction_evolution``).
-    """
-    if n_steps <= 1:
-        return [0]
-    raw = np.logspace(0, np.log10(n_steps), num=n)
-    steps = sorted({0} | {int(round(v)) - 1 for v in raw})
-    return [s for s in steps if 0 <= s < n_steps - 1]
-
+TARGET_COLOR = "0.8"
+REDUCED_COLOR = "#1f77b4"
+OVERLAP_COLOR = "#ff7f0e"
+COMPONENT_COLOR = "#d62728"
+# A 2-D component is drawn by its ``COMPONENT_SIGMAS``-sigma ellipse, unless its weight is
+# below ``MIN_DRAWN_WEIGHT``: a weightless component is not part of the mixture.
+COMPONENT_SIGMAS = 2.0
+MIN_DRAWN_WEIGHT = 1e-6
+# The legend entries of a density panel (:func:`draw_density`): ``{k}`` is the mixture's
+# component count, ``{sigmas}`` ``COMPONENT_SIGMAS``.
+TARGET_LABEL = "target (K={k})"
+REDUCED_LABEL = "reduced (K={k})"
+COMPONENTS_LABEL = r"reduced components (${sigmas}\sigma$)"
 
 def make_demo_target(
     *, k_target: int = 5, dim: int = 1, spread: float = 4.0, seed: int = 0
@@ -88,481 +69,431 @@ def make_demo_target(
     return spec.build(k=k_target, dim=dim, seed=seed)
 
 
-def toy_reduction(
-    *,
-    dim: int = 1,
-    k_target: int = 5,
-    k_reduced: int = 2,
-    loss_fn: Callable = l2_divergence,
-    n_steps: int = 50,
-    config: TrainingConfig | None = None,
-    target_seed: int = 0,
-    reduced_seed: int | None = 0,
-    spread: float = 4.0,
-    snapshot_steps: list[int] | None = None,
-    training_with_roll: bool = False,
-) -> tuple[GaussianMixture, GaussianMixture, TrainingHistory]:
-    """Build a multimodal target GM and reduce it to ``k_reduced`` components.
+# ---------------------------------------------------------------------------
+# Densities from parameter dicts
+# ---------------------------------------------------------------------------
 
-    Returns ``(target_gm, reduced_gm, history)``. The target is built by
-    :func:`make_demo_target` (well-separated peaks, controlled by ``spread``) so
-    the reduction is visually meaningful; ``reduced_gm`` is the optimised
-    reduced GM (``run_training`` updates it in place). By default the only
-    constraints are the always-on hard sum-to-one and weight-positivity; pass a
-    custom ``config`` to explore moment constraints.
 
-    ``snapshot_steps`` selects the steps whose reduced-GM parameters are
-    recorded into ``history.snapshots`` (for ``plot_reduction_evolution``);
-    ``None`` uses :func:`default_snapshot_steps`. A custom ``config`` keeps its
-    own ``snapshot_steps`` unless this argument is given explicitly.
+def component_densities(params: dict, points: np.ndarray) -> np.ndarray:
+    r"""``w_i \mathcal{N}(x; \mu_i, \Sigma_i)`` per component, shape ``(M, n)``.
+
+    ``points`` has shape ``(n, D)``. The weights are used as stored, unnormalised.
     """
-    target_gm = make_demo_target(
-        k_target=k_target, dim=dim, spread=spread, seed=target_seed
-    )
-    reduced_gm = GaussianMixture.random(
-        n_components=k_reduced, dim=dim, seed=reduced_seed
-    )
-    if config is None:
-        config = TrainingConfig(
-            hard_constraints={
-                "sum_one": sum_to_one_hard(),
-                "positive": weights_positive_hard(k_reduced),
-            },
-            n_steps=n_steps,
-            snapshot_steps=snapshot_steps
-            if snapshot_steps is not None
-            else default_snapshot_steps(n_steps),
+    weights = np.asarray(params["weights"], dtype=np.float64)
+    means = np.asarray(params["means"], dtype=np.float64)
+    covariances = np.asarray(params["covariances"], dtype=np.float64)
+    diff = points[None, :, :] - means[:, None, :]
+    mahalanobis = np.einsum("mnd,mde,mne->mn", diff, np.linalg.inv(covariances), diff)
+    norm = np.sqrt(np.linalg.det(2 * np.pi * covariances))
+    return weights[:, None] * np.exp(-0.5 * mahalanobis) / norm[:, None]
+
+
+def mixture_density(params: dict, points: np.ndarray) -> np.ndarray:
+    r"""``\sum_i w_i \mathcal{N}(x; \mu_i, \Sigma_i)`` at ``points`` of shape ``(n, D)``."""
+    return component_densities(params, points).sum(0)
+
+
+def plot_bounds(params: dict, pad: float = 3.0) -> list[tuple[float, float]]:
+    r"""Per-dimension ``(min, max)`` covering ``\mu_i \pm`` ``pad`` standard deviations."""
+    means = np.asarray(params["means"], dtype=np.float64)
+    stds = np.sqrt(
+        np.clip(
+            np.diagonal(np.asarray(params["covariances"]), axis1=-2, axis2=-1), 0, None
         )
-    else:
-        config.snapshot_steps = (
-            snapshot_steps
-            if snapshot_steps is not None
-            else default_snapshot_steps(n_steps)
-        )
-    if training_with_roll is True:
-        history = run_training(reduced_gm, target_gm, loss_fn, config)
-        return target_gm, reduced_gm, history
-    history = run_training_without_roll(reduced_gm, target_gm, loss_fn, config)
-    return target_gm, reduced_gm, history
-
-
-def _gm_from_params(params: dict) -> GaussianMixture:
-    """Rebuild a ``GaussianMixture`` from a stored parameter dict.
-
-    Weights are renormalised (and clamped non-negative) first: the *final*
-    target/reduced weights are only near-feasible after training, and
-    ``GaussianMixture``'s constructor validates sum-to-one within ``isclose``
-    tolerance. Only safe for converged params — never for mid-training snapshots
-    (use :func:`_mixture_density_1d` for those).
-    """
-    w = np.clip(np.asarray(params["weights"], dtype=np.float64), 0.0, None)
-    w = w / w.sum()
-    return GaussianMixture(
-        n_components=params["n_components"],
-        dim=params["dim"],
-        weights=torch.tensor(w, dtype=torch.float32),
-        means=torch.tensor(params["means"], dtype=torch.float32),
-        covariances=torch.tensor(params["covariances"], dtype=torch.float32),
     )
+    lo = (means - pad * stds).min(0)
+    hi = (means + pad * stds).max(0)
+    return list(zip(lo.tolist(), hi.tolist(), strict=True))
 
 
-def _history_from_dict(d: dict) -> TrainingHistory:
-    return TrainingHistory(
-        divergence=d["divergence"],
-        normalized_divergence=d.get("normalized_divergence", []),
-        mean_mahalanobis=d.get("mean_mahalanobis", []),
-        cov_riemannian=d.get("cov_riemannian", []),
-        nise=d.get("nise", []),
-        augmented_loss=d["augmented_loss"],
-        constraint_violations=d.get("constraint_violations", {}),
-        all_final_params=d.get("all_final_params", []),
-        target_params=d.get("target_params"),
-        # JSON object keys are strings; snapshot steps are ints.
-        snapshots={int(k): v for k, v in d.get("snapshots", {}).items()},
-    )
-
-
-def save_reduction(
-    name: str,
-    target_gm: GaussianMixture,
-    reduced_gm: GaussianMixture,
-    history: TrainingHistory,
-) -> Path:
-    """Cache a single reduction as plain JSON under ``data/notebooks/<name>.json``.
-
-    Stores only pure data (GM parameter lists + the history's lists/dicts), so
-    it survives refactors — unlike pickling the live objects.
-    """
-    CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
-    path = CHECKPOINT_DIR / f"{name}.json"
-    payload = {
-        "target": extract_gm_params(target_gm),
-        "reduced": extract_gm_params(reduced_gm),
-        "history": {
-            "divergence": history.divergence,
-            "normalized_divergence": history.normalized_divergence,
-            "mean_mahalanobis": history.mean_mahalanobis,
-            "cov_riemannian": history.cov_riemannian,
-            "nise": history.nise,
-            "augmented_loss": history.augmented_loss,
-            "constraint_violations": history.constraint_violations,
-            "all_final_params": history.all_final_params,
-            "target_params": history.target_params,
-            "snapshots": history.snapshots,
-        },
-    }
-    path.write_text(json.dumps(payload))
-    print(f"Saved reduction to {path}")
-    return path
-
-
-def load_reduction(
-    name: str,
-) -> tuple[GaussianMixture, GaussianMixture, TrainingHistory]:
-    """Load a reduction cached by :func:`save_reduction`."""
-    payload = json.loads((CHECKPOINT_DIR / f"{name}.json").read_text())
-    return (
-        _gm_from_params(payload["target"]),
-        _gm_from_params(payload["reduced"]),
-        _history_from_dict(payload["history"]),
-    )
-
-
-def cached_toy_reduction(
-    name: str, *, recompute: bool = False, **kwargs
-) -> tuple[GaussianMixture, GaussianMixture, TrainingHistory]:
-    """:func:`toy_reduction` with a JSON checkpoint in ``data/notebooks/``.
-
-    Returns the cached ``(target, reduced, history)`` if ``data/notebooks/<name>.json``
-    exists (and ``recompute`` is false); otherwise runs the reduction and saves
-    it. Deleting the file — or passing ``recompute=True`` — forces a re-run.
-    """
-    path = CHECKPOINT_DIR / f"{name}.json"
-    if path.exists() and recompute is False:
-        print(f"Loading cached reduction from {path} (recompute=False)")
-        return load_reduction(name)
-    result = toy_reduction(**kwargs)
-    save_reduction(name, *result)
-    return result
-
-
-def _density_1d(gm: GaussianMixture, xs: torch.Tensor) -> np.ndarray:
-    with torch.no_grad():
-        return gm.prob(xs.unsqueeze(-1)).detach().cpu().numpy()
-
-
-def _mixture_density_1d(params: dict, xs: np.ndarray) -> np.ndarray:
-    """1-D mixture pdf evaluated straight from a stored parameter dict.
-
-    Used for mid-training snapshots, whose weights are almost never exactly
-    positive / normalised — so we deliberately do *not* rebuild a
-    ``GaussianMixture`` (its constructor validates the weights and would
-    raise). Computing the pdf directly also shows the true, possibly slightly
-    infeasible, intermediate shape rather than a re-normalised one.
-    """
-    w = np.asarray(params["weights"])
-    m = np.asarray(params["means"])[:, 0]
-    var = np.asarray(params["covariances"])[:, 0, 0]
-    comp = (
-        w[:, None]
-        * np.exp(-0.5 * (xs[None, :] - m[:, None]) ** 2 / var[:, None])
-        / np.sqrt(2 * np.pi * var[:, None])
-    )
-    return comp.sum(0)
+def _grid_2d(bounds, n_grid: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(grid_x, grid_y, points)`` over the 2-D ``bounds``."""
+    xs = np.linspace(*bounds[0], n_grid)
+    ys = np.linspace(*bounds[1], n_grid)
+    grid_x, grid_y = np.meshgrid(xs, ys, indexing="xy")
+    return grid_x, grid_y, np.stack([grid_x.ravel(), grid_y.ravel()], axis=-1)
 
 
 def _contour_legend(
-    target_gm: GaussianMixture, reduced_gm: GaussianMixture
-) -> list[Line2D]:
-    """Proxy handles for a contour legend (``contour`` produces none itself)."""
-    blue = plt.get_cmap("Blues")(0.7)
-    red = plt.get_cmap("Reds")(0.7)
-    return [
-        Line2D([0], [0], color=blue, label=f"target (K={target_gm.n_components})"),
+    ax,
+    target: dict,
+    reduced: dict,
+    *,
+    target_label: str = TARGET_LABEL,
+    reduced_label: str = REDUCED_LABEL,
+    components_label: str = COMPONENTS_LABEL,
+) -> None:
+    """A legend below ``ax`` from proxy handles (``contour`` produces none itself)."""
+    handles = [
         Line2D(
             [0],
             [0],
-            color=red,
+            color=plt.get_cmap("Blues")(0.7),
+            label=fill(target_label, k=len(target["weights"])),
+        ),
+        Line2D(
+            [0],
+            [0],
+            color=plt.get_cmap("Reds")(0.7),
             ls="--",
-            label=f"reduced (K={reduced_gm.n_components})",
+            label=fill(reduced_label, k=len(reduced["weights"])),
+        ),
+        Line2D(
+            [0],
+            [0],
+            color=COMPONENT_COLOR,
+            lw=1.0,
+            marker="x",
+            label=fill(components_label, sigmas=f"{COMPONENT_SIGMAS:g}"),
         ),
     ]
+    ax.legend(
+        handles=handles,
+        loc="upper center",
+        bbox_to_anchor=(0.5, -0.22),
+        ncol=2,
+        fontsize=8,
+    )
+
+
+def _draw_components(ax, params: dict) -> None:
+    r"""Each component's ``COMPONENT_SIGMAS``-sigma ellipse, its mean marked.
+
+    Drawn whatever the component's density: a broad component can peak below every
+    contour level of its mixture, and the ellipse is then its only trace.
+    """
+    for weight, mean, covariance in zip(
+        params["weights"], params["means"], params["covariances"], strict=True
+    ):
+        if weight < MIN_DRAWN_WEIGHT:
+            continue
+        values, vectors = np.linalg.eigh(np.asarray(covariance))
+        width, height = 2 * COMPONENT_SIGMAS * np.sqrt(values[::-1])
+        ax.add_patch(
+            Ellipse(
+                mean,
+                width,
+                height,
+                angle=np.degrees(np.arctan2(vectors[1, -1], vectors[0, -1])),
+                fill=False,
+                color=COMPONENT_COLOR,
+                lw=1.0,
+                zorder=3,
+            )
+        )
+        ax.scatter(*mean, marker="x", color=COMPONENT_COLOR, zorder=3)
+
+
+def _draw_contours(ax, target: dict, reduced: dict, bounds, n_grid: int) -> None:
+    """Target and reduced contours on one 2-D axis, over the target's ``bounds``.
+
+    Each reduced component is also drawn by its ellipse (:func:`_draw_components`).
+    """
+    grid_x, grid_y, points = _grid_2d(bounds, n_grid)
+    for params, cmap, style in ((target, "Blues", "-"), (reduced, "Reds", "--")):
+        ax.contour(
+            grid_x,
+            grid_y,
+            mixture_density(params, points).reshape(grid_x.shape),
+            levels=8,
+            cmap=cmap,
+            linestyles=style,
+        )
+    _draw_components(ax, reduced)
+    ax.set(xlim=bounds[0], ylim=bounds[1], xlabel="$x_1$", ylabel="$x_2$")
+    ax.set_aspect("equal")
+
+
+def draw_density(  # noqa: PLR0913
+    ax,
+    target: dict,
+    reduced: dict,
+    bounds,
+    n_grid: int = 400,
+    *,
+    target_label: str = TARGET_LABEL,
+    reduced_label: str = REDUCED_LABEL,
+    components_label: str = COMPONENTS_LABEL,
+    xlabel: str | None = None,
+    ylabel: str | None = None,
+) -> None:
+    """Target against one reduced mixture on ``ax``, with its legend.
+
+    1-D: the target filled grey, the reduced density in blue with its components
+    dotted. 2-D: target (blue) and reduced (red dashed) contours, each reduced
+    component's ellipse and mean marked. The one look of every target-against-reduced
+    panel, including :func:`src.reduction_plots.plot_densities`.
+
+    The legend entries take :data:`TARGET_LABEL`'s placeholders; ``components_label``
+    is 2-D only. ``xlabel`` / ``ylabel`` default to ``$x$`` / ``Density`` in 1-D and
+    ``$x_1$`` / ``$x_2$`` in 2-D.
+    """
+    if len(bounds) == 2:
+        _draw_contours(ax, target, reduced, bounds, n_grid // 2)
+        _contour_legend(
+            ax,
+            target,
+            reduced,
+            target_label=target_label,
+            reduced_label=reduced_label,
+            components_label=components_label,
+        )
+        ax.set(
+            xlabel="$x_1$" if xlabel is None else xlabel,
+            ylabel="$x_2$" if ylabel is None else ylabel,
+        )
+        return
+    xs = np.linspace(*bounds[0], n_grid)
+    ax.fill_between(
+        xs,
+        mixture_density(target, xs[:, None]),
+        color=TARGET_COLOR,
+        label=fill(target_label, k=len(target["weights"])),
+    )
+    ax.plot(
+        xs,
+        mixture_density(reduced, xs[:, None]),
+        color=REDUCED_COLOR,
+        lw=2.0,
+        label=fill(reduced_label, k=len(reduced["weights"])),
+    )
+    for component in component_densities(reduced, xs[:, None]):
+        ax.plot(xs, component, color=REDUCED_COLOR, lw=0.8, ls=":")
+    ax.set(
+        xlabel="$x$" if xlabel is None else xlabel,
+        ylabel="Density" if ylabel is None else ylabel,
+        xlim=bounds[0],
+    )
+    ax.set_ylim(bottom=0)
+    ax.legend()
+
+
+# ---------------------------------------------------------------------------
+# Plots
+# ---------------------------------------------------------------------------
 
 
 def plot_reduction(
-    target_gm: GaussianMixture,
-    reduced_gm: GaussianMixture,
+    target: dict,
+    reduced: dict,
     *,
-    history: TrainingHistory | None = None,
+    title: str = "",
     n_grid: int = 400,
-    ax=None,
+    xlabel: str | None = None,
+    ylabel: str | None = None,
 ):
-    """Plot target vs. reduced density (1-D line / 2-D contours).
+    """Target against reduced density (1-D curve / 2-D contours), as :func:`draw_density`.
 
-    If ``history`` is given, also draws the divergence curve in a second panel.
-    Returns the matplotlib ``Figure``.
+    The divergence curve is its own figure, :func:`plot_divergence_history`. Returns the
+    ``Figure``.
     """
-    dim = target_gm.dim
+    dim = len(target["means"][0])
     if dim not in (1, 2):
         raise ValueError(f"plot_reduction supports dim 1 or 2, got {dim}")
-
-    ncols = 2 if history is not None else 1
-    if ax is None:
-        fig, axes = plt.subplots(1, ncols, figsize=(6 * ncols, 4), squeeze=False)
-        axes = axes[0]
-    else:
-        fig = ax.figure
-        axes = [ax]
-
-    dens_ax = axes[0]
-    bounds = _plot_bounds(target_gm)
-    if dim == 1:
-        xs = torch.linspace(bounds[0][0], bounds[0][1], n_grid)
-        dens_ax.plot(
-            xs,
-            _density_1d(target_gm, xs),
-            label="target (K=%d)" % target_gm.n_components,
-        )
-        dens_ax.plot(
-            xs,
-            _density_1d(reduced_gm, xs),
-            "--",
-            label="reduced (K=%d)" % reduced_gm.n_components,
-        )
-        dens_ax.set_xlabel("x")
-        dens_ax.set_ylabel("density")
-        dens_ax.legend()
-    else:
-        xs = torch.linspace(bounds[0][0], bounds[0][1], n_grid // 2)
-        ys = torch.linspace(bounds[1][0], bounds[1][1], n_grid // 2)
-        gx, gy = torch.meshgrid(xs, ys, indexing="xy")
-        grid = torch.stack([gx.reshape(-1), gy.reshape(-1)], dim=-1)
-        with torch.no_grad():
-            zt = target_gm.prob(grid).reshape(gx.shape).cpu().numpy()
-            zr = reduced_gm.prob(grid).reshape(gx.shape).cpu().numpy()
-        dens_ax.contour(gx, gy, zt, levels=8, cmap="Blues")
-        dens_ax.contour(gx, gy, zr, levels=8, cmap="Reds", linestyles="--")
-        dens_ax.set_xlabel("$x_1$")
-        dens_ax.set_ylabel("$x_2$")
-        dens_ax.set_aspect("equal")
-        dens_ax.legend(
-            handles=_contour_legend(target_gm, reduced_gm), loc="upper right"
-        )
-
-    if history is not None:
-        loss_ax = axes[1]
-        loss_ax.plot(history.divergence)
-        loss_ax.set_xlabel("training step")
-        loss_ax.set_ylabel("divergence")
-        loss_ax.set_title("reduction loss")
-
+    fig, ax = plt.subplots(figsize=(6, 4.4 if dim == 2 else 4))
+    draw_density(
+        ax, target, reduced, plot_bounds(target), n_grid, xlabel=xlabel, ylabel=ylabel
+    )
+    fig.suptitle(title, wrap=True)
     fig.tight_layout()
     return fig
 
 
-def _plot_bounds(gm: GaussianMixture, pad: float = 3.0) -> list[tuple[float, float]]:
-    """Per-dimension (min, max) covering the target's components with padding."""
-    means = gm.means.detach()
-    stds = gm.covariances.detach().diagonal(dim1=-2, dim2=-1).clamp(min=0).sqrt()
-    lo = (means - pad * stds).min(dim=0).values
-    hi = (means + pad * stds).max(dim=0).values
-    return [(float(lo[d]), float(hi[d])) for d in range(gm.dim)]
-
-
-def plot_reduction_evolution(
-    target_gm: GaussianMixture,
-    history: TrainingHistory,
+def plot_divergence_history(
+    divergence: Sequence[float],
     *,
-    reduced_gm: GaussianMixture | None = None,
-    n_grid: int = 400,
-    overlap_scale: float = 0.9,
+    marked_steps: Sequence[int] = (),
+    loss_label: str | None = None,
+    title: str = "",
+    xlabel: str = "Step",
+    ylabel: str = "Divergence",
 ):
-    """Pointwise view of how the reduced density evolves during training (1-D).
+    """One start's divergence over its steps, on a log axis.
 
-    Mirrors ``notebooks/information_reduction.ipynb`` but is driven by the real
-    ``gmtorch`` reduction pipeline. Each top panel is one recorded snapshot from
-    ``history.snapshots`` and shows:
-
-    * target ``p`` (grey fill),
-    * reduced ``q`` at that step (coloured line),
-    * the **overlap integrand** ``p(x) q(x)`` (orange fill) — its area is the
-      shared mass rewarded by the divergence; watch it grow as ``q`` spreads to
-      cover ``p``. It is rescaled to ``overlap_scale`` of the panel height for
-      visibility (the raw integrand is much smaller than ``p``).
-
-    If ``reduced_gm`` is given, a final "converged" panel is appended. The
-    bottom panel is the full divergence curve with the snapshot steps marked.
-
-    Requires ``dim == 1`` and a ``history`` recorded with snapshots (see
-    :func:`toy_reduction`). Returns the matplotlib ``Figure``.
+    Titled ``"<loss_label> divergence"`` and labelled as the SLSQP comparison's
+    histories. ``marked_steps`` draws a dotted line at each of those steps: pass the
+    steps :func:`plot_reduction_evolution` shows (:func:`evolution_steps`) to tie the two
+    figures together. Returns the ``Figure``.
     """
-    if target_gm.dim != 1:
-        raise ValueError(
-            f"plot_reduction_evolution supports dim 1 only, got {target_gm.dim}"
-        )
-    if not history.snapshots:
-        raise ValueError(
-            "history has no snapshots; call toy_reduction with snapshot_steps "
-            "(or its default) so intermediate params are recorded."
-        )
-
-    (lo, hi) = _plot_bounds(target_gm)[0]
-    xs_t = torch.linspace(lo, hi, n_grid)
-    xs = xs_t.numpy()
-    p_curve = _density_1d(target_gm, xs_t)
-
-    # (step_label, divergence_value, q_curve) for each panel, in step order.
-    panels: list[tuple[str, float, np.ndarray]] = []
-    for step in sorted(history.snapshots):
-        q_curve = _mixture_density_1d(history.snapshots[step], xs)
-        panels.append((f"step {step}", history.divergence[step], q_curve))
-    if reduced_gm is not None:
-        panels.append(
-            ("converged", history.divergence[-1], _density_1d(reduced_gm, xs_t))
-        )
-
-    ncols = len(panels)
-    fig = plt.figure(figsize=(2.7 * ncols, 6))
-    gs = fig.add_gridspec(2, ncols, height_ratios=[3, 2])
-    ymax = p_curve.max() * 1.15
-
-    for k, (label, div, q_curve) in enumerate(panels):
-        ax = fig.add_subplot(gs[0, k])
-        overlap = p_curve * q_curve
-        peak = overlap.max()
-        overlap_vis = (
-            overlap / peak * p_curve.max() * overlap_scale if peak > 0 else overlap
-        )
-        ax.fill_between(xs, p_curve, color="0.8", label="target $p$", zorder=1)
-        ax.fill_between(
-            xs,
-            overlap_vis,
-            color="#ff7f0e",
-            alpha=0.45,
-            label=r"overlap $p\,q$",
-            zorder=2,
-        )
-        ax.plot(xs, q_curve, color="#1f77b4", lw=2.0, label="reduced $q$", zorder=3)
-        ax.set_title(f"{label}\n$D={div:.3g}$", fontsize=10)
-        ax.set_xlim(lo, hi)
-        ax.set_ylim(0, ymax)
-        ax.set_yticks([])
-        if k == 0:
-            ax.legend(fontsize=8, loc="upper left", framealpha=0.9)
-
-    axc = fig.add_subplot(gs[1, :])
-    axc.plot(history.divergence, color="#d62728", lw=2)
-    axc.set_xlabel("training step")
-    axc.set_ylabel("divergence $D$")
-    axc.set_title("overlap grows as the divergence falls", fontsize=11)
-    for step in sorted(history.snapshots):
-        axc.axvline(step, color="0.6", lw=0.8, ls=":")
-
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    ax.plot(divergence)
+    ax.set(
+        xlabel=xlabel,
+        ylabel=ylabel,
+        yscale="log",
+        title="Divergence" if loss_label is None else f"{loss_label} divergence",
+    )
+    readable_log_axis(ax.yaxis)
+    for step in marked_steps:
+        ax.axvline(step, color="0.6", lw=0.8, ls=":")
+    fig.suptitle(title, wrap=True)
     fig.tight_layout()
     return fig
 
 
-# Divergences worth eyeballing side by side; keys double as plot labels.
-DIVERGENCES: dict[str, Callable] = {
-    "L2": l2_divergence,
-    "CS": cs_divergence,
-    "JR2": jr2_divergence,
-}
+def evolution_steps(steps_run: int, n: int = 5) -> list[int]:
+    """Up to ``n`` log-spaced iterations in ``[0, steps_run)``, the first and last always.
 
-
-def compare_divergences(
-    *,
-    dim: int = 1,
-    k_target: int = 5,
-    k_reduced: int = 2,
-    loss_fns: dict[str, Callable] | None = None,
-    n_steps: int = 50,
-    n_grid: int = 400,
-    cache: str | None = None,
-    recompute: bool = False,
-    **toy_kwargs,
-) -> tuple[dict[str, tuple[GaussianMixture, GaussianMixture, TrainingHistory]], object]:
-    """Reduce the *same* target under several divergences and compare shapes.
-
-    Runs :func:`toy_reduction` once per entry in ``loss_fns`` (default
-    :data:`DIVERGENCES`) — same seeds, so the target is identical across runs —
-    and overlays the resulting reduced densities so the effect of the divergence
-    on the reduced shape is visible. 1-D draws all reductions on one axis over
-    the target; 2-D draws one contour panel per divergence.
-
-    If ``cache`` is given, each run is checkpointed to
-    ``data/notebooks/<cache>_<name>.json`` (see :func:`cached_toy_reduction`), so
-    re-running the cell reloads instead of retraining; ``recompute=True`` forces
-    a refresh.
-
-    Returns ``(results, fig)`` where ``results[name] = (target, reduced,
-    history)``. Extra keyword arguments are forwarded to ``toy_reduction``.
+    A solve moves fastest early, so the snapshots are denser near the start.
     """
-    loss_fns = loss_fns or DIVERGENCES
+    last = steps_run - 1
+    raw = np.geomspace(1, last + 1, n) - 1
+    return sorted({0, last} | {int(round(v)) for v in raw})
 
-    def _run(name: str, fn: Callable):
-        kwargs = dict(
-            dim=dim,
-            k_target=k_target,
-            k_reduced=k_reduced,
-            loss_fn=fn,
-            n_steps=n_steps,
-            **toy_kwargs,
-        )
-        if cache is None:
-            return toy_reduction(**kwargs)
-        return cached_toy_reduction(f"{cache}_{name}", recompute=recompute, **kwargs)
 
-    results = {name: _run(name, fn) for name, fn in loss_fns.items()}
-    target_gm = next(iter(results.values()))[0]
-    colors = plt.get_cmap("tab10").colors
+def plot_reduction_evolution(  # noqa: PLR0913
+    target: dict,
+    snapshots: Mapping[int, dict],
+    divergence: Sequence[float],
+    *,
+    n_panels: int = 5,
+    loss_label: str | None = None,
+    title: str = "",
+    n_grid: int = 400,
+    xlabel: str | None = None,
+    ylabel: str | None = None,
+    show_overlap: bool = False,
+    overlap_scale: float = 0.9,
+) -> plt.Figure:
+    r"""How the reduced density moves over one start's iterations (1-D or 2-D).
 
+    ``snapshots`` maps each step of one start to its mixture, ``divergence`` is that
+    start's curve, one value per step -- a ``.path.parquet`` of ``src.run_slsqp``
+    holds both. :func:`evolution_steps` picks the panels, so the last panel is the
+    solution; each is titled with its step and divergence. The curve itself is its own
+    figure, :func:`plot_divergence_history`. Each panel shows:
+
+    * 1-D: the target ``p`` (grey fill) and the reduced ``q`` (blue line) with its
+      components dotted, every panel on one density axis tall enough for the target and
+      every shown iterate. ``show_overlap`` adds the integrand ``p(x) q(x)`` (orange
+      fill) of the cross term ``\int p q`` both divergences reward. It is rescaled to
+      ``overlap_scale`` of each panel's height, so only its shape is meaningful: its
+      size cannot be compared between panels;
+    * 2-D: target (blue) and reduced (red dashed) contours, each reduced component's
+      ellipse and mean marked, all panels over the target's window.
+
+    ``xlabel`` / ``ylabel`` label every panel and default to ``$x$`` / ``Density`` in 1-D
+    and ``$x_1$`` / ``$x_2$`` in 2-D.
+    """
+    dim = len(target["means"][0])
+    if dim not in (1, 2):
+        raise ValueError(f"plot_reduction_evolution supports dim 1 or 2, got {dim}")
+    steps = [
+        step for step in evolution_steps(len(divergence), n_panels) if step in snapshots
+    ]
+    if not steps:
+        raise ValueError("no snapshot at any step of `divergence`.")
+    if xlabel is None:
+        xlabel = "$x$" if dim == 1 else "$x_1$"
+    if ylabel is None:
+        ylabel = "Density" if dim == 1 else "$x_2$"
+
+    bounds = plot_bounds(target)
+    fig, axes = plt.subplots(
+        1,
+        len(steps),
+        figsize=(3.1 * len(steps), 3.6 if dim == 1 else 4.0),
+        squeeze=False,
+    )
     if dim == 1:
-        (lo, hi) = _plot_bounds(target_gm)[0]
-        xs = torch.linspace(lo, hi, n_grid)
+        xs = np.linspace(*bounds[0], n_grid)
+        p_curve = mixture_density(target, xs[:, None])
+        q_curves = {
+            step: mixture_density(snapshots[step], xs[:, None]) for step in steps
+        }
+        ymax = 1.1 * max(p_curve.max(), *(q.max() for q in q_curves.values()))
+
+    for ax, step in zip(axes[0], steps, strict=True):
+        params = snapshots[step]
+        name = f"Solution, step {step}" if step == steps[-1] else f"Step {step}"
+        ax.set_title(
+            f"{name}\n{loss_label or '$D$'} = {divergence[step]:.3g}", fontsize=10
+        )
+        if dim == 2:
+            _draw_contours(ax, target, params, bounds, n_grid // 4)
+        else:
+            q_curve = q_curves[step]
+            ax.fill_between(
+                xs, p_curve, color=TARGET_COLOR, label="target $p$", zorder=1
+            )
+            if show_overlap:
+                overlap = p_curve * q_curve
+                peak = overlap.max()
+                if peak > 0:
+                    overlap = overlap / peak * p_curve.max() * overlap_scale
+                ax.fill_between(
+                    xs,
+                    overlap,
+                    color=OVERLAP_COLOR,
+                    alpha=0.45,
+                    label=r"overlap $p\,q$",
+                    zorder=2,
+                )
+            ax.plot(
+                xs, q_curve, color=REDUCED_COLOR, lw=2.0, label="reduced $q$", zorder=3
+            )
+            for component in component_densities(params, xs[:, None]):
+                ax.plot(xs, component, color=REDUCED_COLOR, lw=0.8, ls=":", zorder=3)
+            ax.set_xlim(*bounds[0])
+            ax.set_ylim(0, ymax)
+        ax.set(xlabel=xlabel, ylabel=ylabel)
+    if dim == 2:
+        _contour_legend(axes[0, 0], target, snapshots[steps[0]])
+    else:
+        axes[0, 0].legend(fontsize=8, loc="upper left", framealpha=0.9)
+
+    fig.suptitle(title, wrap=True)
+    fig.tight_layout()
+    return fig
+
+
+def plot_reduced_shapes(
+    target: dict,
+    reduced: Mapping[str, dict],
+    *,
+    title: str = "",
+    n_grid: int = 400,
+):
+    """Several reductions of one target side by side, labelled by the mapping's keys.
+
+    1-D overlays every reduced density on one axis over the target; 2-D draws one
+    contour panel per reduction.
+    """
+    dim = len(target["means"][0])
+    bounds = plot_bounds(target)
+    if dim == 1:
+        xs = np.linspace(*bounds[0], n_grid)
         fig, ax = plt.subplots(figsize=(8, 4.5))
         ax.fill_between(
-            xs.numpy(),
-            _density_1d(target_gm, xs),
-            color="0.8",
-            label=f"target (K={target_gm.n_components})",
-            zorder=1,
+            xs,
+            mixture_density(target, xs[:, None]),
+            color=TARGET_COLOR,
+            label=f"target (K={len(target['weights'])})",
         )
-        for i, (name, (_, reduced, _)) in enumerate(results.items()):
+        for index, (label, params) in enumerate(reduced.items()):
+            # Every second curve dashed, so coinciding solutions stay visible.
             ax.plot(
-                xs.numpy(),
-                _density_1d(reduced, xs),
+                xs,
+                mixture_density(params, xs[:, None]),
                 lw=2.0,
-                color=colors[i % 10],
-                label=f"{name} (K={reduced.n_components})",
+                ls="-" if index % 2 == 0 else "--",
+                color=f"C{index}",
+                label=label,
             )
-        ax.set_xlabel("x")
-        ax.set_ylabel("density")
-        ax.set_title("reduced shape by divergence")
+        ax.set(xlabel="$x$", ylabel="Density", xlim=bounds[0])
+        ax.set_ylim(bottom=0)
         ax.legend()
     elif dim == 2:
         fig, axes = plt.subplots(
-            1, len(results), figsize=(4.5 * len(results), 4), squeeze=False
+            1, len(reduced), figsize=(4.5 * len(reduced), 4.2), squeeze=False
         )
-        (lox, hix), (loy, hiy) = _plot_bounds(target_gm)
-        xs = torch.linspace(lox, hix, n_grid // 2)
-        ys = torch.linspace(loy, hiy, n_grid // 2)
-        gx, gy = torch.meshgrid(xs, ys, indexing="xy")
-        grid = torch.stack([gx.reshape(-1), gy.reshape(-1)], dim=-1)
-        with torch.no_grad():
-            zt = target_gm.prob(grid).reshape(gx.shape).cpu().numpy()
-        for ax, (name, (_, reduced, _)) in zip(axes[0], results.items()):
-            with torch.no_grad():
-                zr = reduced.prob(grid).reshape(gx.shape).cpu().numpy()
-            ax.contour(gx, gy, zt, levels=8, cmap="Blues")
-            ax.contour(gx, gy, zr, levels=8, cmap="Reds", linestyles="--")
-            ax.set_title(name)
-            ax.set_xlabel("$x_1$")
-            ax.set_ylabel("$x_2$")
-            ax.set_aspect("equal")
-            ax.legend(handles=_contour_legend(target_gm, reduced), loc="upper right")
+        for ax, (label, params) in zip(axes[0], reduced.items(), strict=True):
+            _draw_contours(ax, target, params, bounds, n_grid // 2)
+            ax.set_title(label)
+        _contour_legend(axes[0, 0], target, next(iter(reduced.values())))
     else:
-        raise ValueError(f"compare_divergences supports dim 1 or 2, got {dim}")
+        raise ValueError(f"plot_reduced_shapes supports dim 1 or 2, got {dim}")
 
+    fig.suptitle(title, wrap=True)
     fig.tight_layout()
-    return results, fig
+    return fig

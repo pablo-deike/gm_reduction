@@ -58,7 +58,7 @@ The drivers share `--list`/`--dry-run` and the budget overrides; see `--help`.
 | `src/utils.py` | `run_grid` (sweep + average over inits), standard grid plots |
 | `src/results_io.py` | the row schema — every driver's sole writer |
 | `src/search_core.py` | shared search logic; neither driver imports the other |
-| `src/run_classical.py` | Crouse benchmark of a refinement, called by `src.refine`; own schema, ISE only |
+| `src/run_classical.py` | Crouse benchmark of a refinement (called by `src.refine`) or, with `--experiments`, of an SLSQP solve; own schema, ISE only |
 | `src/run_slsqp.py` | SLSQP solve of an experiment, hard constraints only; `run_grid` as in `src.run`, shared schema |
 | `src/run_convex_weights.py` | exact optimum of the weights-only problem — **reference, not training** |
 | `notebooks/` | scratch; not thesis output, but the only place the divergences are seen in action |
@@ -109,7 +109,7 @@ Not obvious from any single file, and they break quietly.
 - `src.refine` re-runs the winner from step 0 on the same target and inits (read from
   the row, not the manifest), so its first `n_steps` reproduce the search;
   `--min-change`/`--stagnation-window` forfeit that prefix. `src.run_classical` reads
-  the target from the refine row too, never regenerating it.
+  the target from the refine or SLSQP row too, never regenerating it.
 
 ## Data layout
 
@@ -118,7 +118,9 @@ from `dirs.json`; the `<target_gen>` level only when a generator is named). Sear
 and refinements have their own top level (`grid_search/`, `optuna_search/`,
 `refine/`), each Parquet beside a `<stem>.best.yaml`; `classical/<stem>.parquet` is
 the benchmark of each refinement. `slsqp/k<target>_to_k<reduced>/<experiment>.parquet`
-is an experiment's SLSQP solve, joined to refinements by `base` and target.
+is an experiment's SLSQP solve, joined to refinements by `base` and target; beside it
+`<experiment>.path.parquet` holds each reported start's iterates (`slsqp_record_path`),
+and `classical/k<target>_to_k<reduced>/<experiment>.parquet` is its classical benchmark.
 
 ## Maintaining this file
 

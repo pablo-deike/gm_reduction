@@ -742,3 +742,95 @@ cube_cold_start:
     positive:      {type: weights_positive, kind: hard}
     first_moment:  {type: first_moment,     kind: hard}
     second_moment: {type: second_moment,    kind: hard}
+
+toy_line_weights:
+  title: 'Toy Line Target, Hard Sum-to-One and Weight Positivity'
+  subdir: lbfgs
+  stem: reduction_toy_line_weights
+  n_steps: 100
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  target_gen: demo_line
+  init_gen: init_spread
+  slsqp_record_path: true
+  dims: [1]
+  constraints: &toy_weights
+    sum_one:  {type: sum_to_one,       kind: hard, equality: true}
+    positive: {type: weights_positive, kind: hard}
+
+toy_line_moments:
+  title: 'Toy Line Target, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_toy_line_moments
+  n_steps: 100
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  target_gen: demo_line
+  init_gen: init_spread
+  slsqp_record_path: true
+  dims: [1]
+  constraints: &toy_moments
+    sum_one:       {type: sum_to_one,       kind: hard, equality: true}
+    positive:      {type: weights_positive, kind: hard}
+    first_moment:  {type: first_moment,     kind: hard}
+    second_moment: {type: second_moment,    kind: hard}
+
+toy_circle_weights:
+  title: 'Toy Circular Target, Hard Sum-to-One and Weight Positivity'
+  subdir: lbfgs
+  stem: reduction_toy_circle_weights
+  n_steps: 100
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  target_gen: demo_circle
+  init_gen: init_spread
+  slsqp_record_path: true
+  dims: [2]
+  constraints: *toy_weights
+
+toy_circle_moments:
+  title: 'Toy Circular Target, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_toy_circle_moments
+  n_steps: 100
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  target_gen: demo_circle
+  init_gen: init_spread
+  slsqp_record_path: true
+  dims: [2]
+  constraints: *toy_moments
+
+toy_line_runnalls_warm_start:
+  title: 'Toy Line Target from a Runnalls Warm Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_toy_line_runnalls_warm
+  n_steps: 100
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  target_gen: demo_line
+  init_gen: init_spread
+  slsqp_record_path: true
+  warm_start: runnalls
+  dims: [1]
+  constraints: *toy_moments
+
+toy_circle_runnalls_warm_start:
+  title: 'Toy Circular Target from a Runnalls Warm Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
+  subdir: lbfgs
+  stem: reduction_toy_circle_runnalls_warm
+  n_steps: 100
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  target_gen: demo_circle
+  init_gen: init_spread
+  slsqp_record_path: true
+  warm_start: runnalls
+  dims: [2]
+  constraints: *toy_moments
