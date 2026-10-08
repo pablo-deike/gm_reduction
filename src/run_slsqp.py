@@ -12,6 +12,14 @@ An experiment with a soft constraint is refused, since a penalty stands in for a
 constraint only a gradient method cannot hold. So is one with softmax weights, whose
 simplex is a parametrisation rather than a constraint.
 
+Each hard equation (:data:`EQUATIONS`) is posed as one equality ``h(x) = 0``, whatever
+the manifest's encoding: a problem matching both moments has ``1 + D + D(D+1)/2``
+equalities, the covariance on its entries ``i \le j`` only, beside the ``M``
+inequalities ``w \ge 0``. The manifest's pair ``h(x) \le 0``, ``-h(x) \le 0`` has the
+gradients ``\nabla h`` and ``-\nabla h``, linearly dependent at every feasible point:
+the LICQ would fail, the multipliers would not be unique, and every linearised equation
+would enter the QP twice. The gradient runs keep the manifest's encoding.
+
 With several starts, the row reports the one that terminated successfully with the
 lowest final divergence (``best_init``): its last iterate fills ``final_params`` and the
 ``final_*`` columns, while the curves are the mean over starts, as in every driver.
@@ -26,8 +34,10 @@ that experiment and whose target it shares.
 An experiment with ``slsqp_record_path: true`` also writes ``<experiment>.path.parquet``
 beside it (:func:`path_rows`): every iterate of each cell's reported start -- the mixture
 and its own divergence, NISE and moment distances -- so a figure can follow the reduced
-mixture step by step. Its last step is the row's ``final_params``. Its own schema, not
-``src.results_io``'s: one row per ``(dim, loss_fn, step)``.
+mixture step by step. Its last step is the row's ``final_params``. ``slsqp_record_init``
+records that start instead, the same for every loss, so their figures leave one mixture;
+its last step is then that start's, in ``init_summary``. Its own schema, not
+``src.results_io``'s: one row per ``(dim, loss_fn, step)``, ``init`` naming the start.
 
 Usage::
 
@@ -38,6 +48,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -65,6 +76,9 @@ DEFAULT_FTOL = 1e-12
 
 # The `params` columns that describe the data rather than the optimiser.
 DATA_AXES = ("target_gen", "init_gen")
+
+# The hard constraint types that are equations, posed to SLSQP as equalities.
+EQUATIONS = ("sum_to_one", "first_moment", "second_moment")
 
 
 def unsupported(spec: ExperimentSpec) -> str | None:
@@ -94,15 +108,24 @@ def best_init(runs: list[TrainingHistory]) -> int:
 
 
 def path_rows(
-    experiment: str, dim: int, loss_fn: str, history: TrainingHistory
+    experiment: str,
+    dim: int,
+    loss_fn: str,
+    history: TrainingHistory,
+    init: int | None = None,
 ) -> list[dict]:
-    """Every iterate of one cell's reported start (:func:`best_init`), one row per step."""
-    run = history.init_histories[best_init(history.init_histories)]
+    """Every iterate of start ``init`` of one cell, one row per step.
+
+    ``None`` means the cell's reported start (:func:`best_init`).
+    """
+    start = best_init(history.init_histories) if init is None else init
+    run = history.init_histories[start]
     return [
         {
             "experiment": experiment,
             "dim": dim,
             "loss_fn": loss_fn,
+            "init": start,
             "step": step,
             "divergence": run.divergence[step],
             "nise": run.nise[step],
@@ -202,7 +225,15 @@ def run_slsqp(  # noqa: PLR0913
     spec.n_steps = max_iter + 1
     run_dims = dims or spec.dims
     losses = [LOSS_FNS[name] for name in loss_fns] if loss_fns else spec.loss_callables
-    make_config = make_config_factory(spec, k_reduced=k_reduced)
+    equalities = {
+        name: {**entry, "equality": True}
+        if entry["kind"] == "hard" and entry["type"] in EQUATIONS
+        else entry
+        for name, entry in spec.constraints.items()
+    }
+    make_config = make_config_factory(
+        replace(spec, constraints=equalities), k_reduced=k_reduced
+    )
 
     def make_run_config(dim: int, loss_fn: str | None = None):
         config = make_config(dim, loss_fn)
@@ -251,12 +282,14 @@ def run_slsqp(  # noqa: PLR0913
         steps = [
             step
             for (dim, loss_fn), history in results.items()
-            for step in path_rows(spec.name, dim, loss_fn, history)
+            for step in path_rows(
+                spec.name, dim, loss_fn, history, spec.slsqp_record_init
+            )
         ]
         pl.DataFrame(steps, infer_schema_length=None).write_parquet(
             path.with_suffix(".path.parquet")
         )
-        print(f"Saved the reported starts' paths: {path.with_suffix('.path.parquet')}")
+        print(f"Saved the recorded starts' paths: {path.with_suffix('.path.parquet')}")
     return path
 
 

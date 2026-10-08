@@ -23,8 +23,9 @@ from src.moments import moment_distances, overall_moments, target_reference
 from src.normalization import dimensionless, target_energy
 from src.reduction.ise import nise
 
-# Jitter on a *trainable* Cholesky diagonal. A frozen covariance gets none: freezing
-# means the run keeps exactly the components it was given.
+# Jitter on a *trainable* Cholesky diagonal in the gradient loops. A frozen covariance
+# gets none: freezing means the run keeps exactly the components it was given. SLSQP
+# adds none either (see `run_training_slsqp`).
 SIGMA = 1e-4
 
 #: The reduced-GM tensors a run may optimise. Every loop below takes its parameter
@@ -1492,7 +1493,10 @@ def run_training_slsqp(  # noqa: C901, PLR0915
     method cannot hold, and this one holds it (``src.run_slsqp`` refuses them).
 
     The variables are the loops' own: the trainable blocks of ``(w, \mu, L)``, with
-    ``\Sigma = L L^T`` and ``SIGMA`` on a trainable ``L``. They are solved in float64 and
+    ``\Sigma = L L^T``. Unlike the gradient loops, no ``SIGMA`` is added to ``L``: a
+    start's covariances are already positive definite (``cholesky`` raises otherwise),
+    and the jitter would move a feasible start -- a moment-preserving warm start -- off
+    the constraints by ``O(SIGMA)``. They are solved in float64 and
     written back into ``reduced_gm`` in its own dtype. Index 0 records the start and
     each iteration records one state through :func:`_record_state`, so ``n_steps - 1``
     caps the iterations and ``finals`` is the last record. ``ftol`` is SLSQP's
@@ -1501,12 +1505,7 @@ def run_training_slsqp(  # noqa: C901, PLR0915
     """
     train_cov = reduced_gm.covariances.requires_grad
     lower_cholesky_raw = (
-        (
-            torch.linalg.cholesky(reduced_gm.covariances)
-            + (SIGMA * torch.eye(reduced_gm.dim) if train_cov else 0.0)
-        )
-        .detach()
-        .requires_grad_(train_cov)
+        torch.linalg.cholesky(reduced_gm.covariances).detach().requires_grad_(train_cov)
     )
     params = (reduced_gm.weights, reduced_gm.means, lower_cholesky_raw)
     reduced_gm.covariances = lower_cholesky_raw @ lower_cholesky_raw.transpose(-1, -2)

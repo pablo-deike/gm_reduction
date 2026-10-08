@@ -39,6 +39,8 @@ Schema of one manifest entry::
       slsqp_max_iter: 2000          # optional, default 1000 (src.run_slsqp only; --max-iter overrides)
       slsqp_record_path: true       # optional, default false (src.run_slsqp only): also write
                                     #   every iterate of each reported start, <experiment>.path.parquet
+      slsqp_record_init: 0          # optional (src.run_slsqp only): record start 0 instead,
+                                    #   so every loss's path leaves the same mixture
       penalty_coefficient: 1.0      # optional, default 1.0 (initial rho)
       penalty_growth_factor: 1.05   # optional, default 1.0 = no rho schedule
       penalty_violation_tolerance: 1.0e-4  # optional, default 1e-4
@@ -55,7 +57,9 @@ Schema of one manifest entry::
         sum_one:      {type: sum_to_one,       kind: hard}
         positive:     {type: weights_positive, kind: hard}
         first_moment: {type: first_moment,     kind: soft, lambda: 1.0}
-        # sum_to_one supports an extra `equality: true` for the equality encoding
+        # a hard sum_to_one / first_moment / second_moment takes an extra
+        # `equality: true`: one equality h(x) = 0 instead of the pair h <= 0, -h <= 0
+        # (second_moment then on the entries i <= j only)
 
 The dict key of each constraint ("sum_one", "first_moment", ...) becomes the
 constraint name recorded in ``TrainingHistory`` and shown in the violation plots,
@@ -75,8 +79,10 @@ from gmtorch.optimizer import (
     HardConstraintSpec,
     SoftConstraintSpec,
     first_moment_match_hard,
+    first_moment_match_hard_equality,
     first_moment_match_soft,
     second_moment_match_hard,
+    second_moment_match_hard_equality,
     second_moment_match_soft,
     sum_to_one_equality_hard,
     sum_to_one_hard,
@@ -152,8 +158,16 @@ _HARD_BUILDERS: dict[str, Callable[[int, int, bool], HardConstraintSpec]] = {
     "weights_positive": lambda dim, k_reduced, equality: weights_positive_hard(
         k_reduced
     ),
-    "first_moment": lambda dim, k_reduced, equality: first_moment_match_hard(dim),
-    "second_moment": lambda dim, k_reduced, equality: second_moment_match_hard(dim),
+    "first_moment": lambda dim, k_reduced, equality: (
+        first_moment_match_hard_equality(dim)
+        if equality
+        else first_moment_match_hard(dim)
+    ),
+    "second_moment": lambda dim, k_reduced, equality: (
+        second_moment_match_hard_equality(dim)
+        if equality
+        else second_moment_match_hard(dim)
+    ),
 }
 
 # Soft constraint builders keyed by constraint `type`. They receive the penalty
@@ -232,6 +246,9 @@ class ExperimentSpec:
     # Whether `src.run_slsqp` also writes every iterate of each cell's reported start,
     # for figures of how the reduced mixture moves (`toy_reduction.ipynb`).
     slsqp_record_path: bool = False
+    # The start whose iterates that path records; ``None`` means each cell's reported
+    # start. Fixing it makes every loss's figure start from the same mixture.
+    slsqp_record_init: int | None = None
 
     def __post_init__(self) -> None:
         if self.solver not in SOLVERS:

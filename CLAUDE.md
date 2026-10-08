@@ -59,7 +59,7 @@ The drivers share `--list`/`--dry-run` and the budget overrides; see `--help`.
 | `src/results_io.py` | the row schema — every driver's sole writer |
 | `src/search_core.py` | shared search logic; neither driver imports the other |
 | `src/run_classical.py` | Crouse benchmark of a refinement (called by `src.refine`) or, with `--experiments`, of an SLSQP solve; own schema, ISE only |
-| `src/run_slsqp.py` | SLSQP solve of an experiment, hard constraints only; `run_grid` as in `src.run`, shared schema |
+| `src/run_slsqp.py` | SLSQP solve of an experiment, hard constraints only, each equation posed as one equality whatever the manifest says; `run_grid` as in `src.run`, shared schema |
 | `src/run_convex_weights.py` | exact optimum of the weights-only problem — **reference, not training** |
 | `notebooks/` | scratch; not thesis output, but the only place the divergences are seen in action |
 

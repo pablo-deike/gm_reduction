@@ -607,6 +607,7 @@ sphere_runalls_warm_start:
   dims: [3, 4, 5]
   k_target: 100
   k_reduced: 10
+  slsqp_max_iter: 2000
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard}
     positive:      {type: weights_positive, kind: hard}
@@ -627,6 +628,7 @@ sphere_cold_start:
   dims: [3, 4, 5]
   k_target: 100
   k_reduced: 10
+  slsqp_max_iter: 2000
   constraints:
     sum_one:       {type: sum_to_one,       kind: hard}
     positive:      {type: weights_positive, kind: hard}
@@ -754,6 +756,7 @@ toy_line_weights:
   target_gen: demo_line
   init_gen: init_spread
   slsqp_record_path: true
+  slsqp_record_init: 0
   dims: [1]
   constraints: &toy_weights
     sum_one:  {type: sum_to_one,       kind: hard, equality: true}
@@ -770,6 +773,7 @@ toy_line_moments:
   target_gen: demo_line
   init_gen: init_spread
   slsqp_record_path: true
+  slsqp_record_init: 0
   dims: [1]
   constraints: &toy_moments
     sum_one:       {type: sum_to_one,       kind: hard, equality: true}
@@ -788,6 +792,9 @@ toy_circle_weights:
   target_gen: demo_circle
   init_gen: init_spread
   slsqp_record_path: true
+  # Start 6: the best of the 10 for both losses, but CS without moments (+32 %
+  # divergence, NISE within 0.3 % of the best); one start for both circle problems.
+  slsqp_record_init: 6
   dims: [2]
   constraints: *toy_weights
 
@@ -802,8 +809,47 @@ toy_circle_moments:
   target_gen: demo_circle
   init_gen: init_spread
   slsqp_record_path: true
+  # Start 6: the best of the 10 for both losses, but CS without moments (+32 %
+  # divergence, NISE within 0.3 % of the best); one start for both circle problems.
+  slsqp_record_init: 6
   dims: [2]
   constraints: *toy_moments
+
+# The convex weights-only problem: means and covariances frozen at each start, the
+# recorded one the same as above, so its figures leave the same mixture. No moment
+# constraints: sum-to-one, mean and covariance are more equations than the two
+# frozen components have weights, so they would be infeasible for every start.
+toy_line_convex_weights:
+  title: 'Toy Line Target, Convex Weights-Only Reduction, Hard Sum-to-One and Weight Positivity'
+  subdir: lbfgs
+  stem: reduction_toy_line_convex_weights
+  n_steps: 100
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  trainable: [weights]
+  target_gen: demo_line
+  init_gen: init_spread
+  slsqp_record_path: true
+  slsqp_record_init: 0
+  dims: [1]
+  constraints: *toy_weights
+
+toy_circle_convex_weights:
+  title: 'Toy Circular Target, Convex Weights-Only Reduction, Hard Sum-to-One and Weight Positivity'
+  subdir: lbfgs
+  stem: reduction_toy_circle_convex_weights
+  n_steps: 100
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  trainable: [weights]
+  target_gen: demo_circle
+  init_gen: init_spread
+  slsqp_record_path: true
+  slsqp_record_init: 6
+  dims: [2]
+  constraints: *toy_weights
 
 toy_line_runnalls_warm_start:
   title: 'Toy Line Target from a Runnalls Warm Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'

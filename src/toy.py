@@ -28,6 +28,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Ellipse
+from matplotlib.ticker import MaxNLocator
 
 from gmtorch._gaussian_mixture import GaussianMixture
 
@@ -324,6 +325,8 @@ def plot_divergence_history(
         title="Divergence" if loss_label is None else f"{loss_label} divergence",
     )
     readable_log_axis(ax.yaxis)
+    # A solve of a few steps would otherwise be ticked at half steps.
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True, steps=[1, 2, 5, 10]))
     for step in marked_steps:
         ax.axvline(step, color="0.6", lw=0.8, ls=":")
     fig.suptitle(title, wrap=True)
@@ -347,6 +350,8 @@ def plot_reduction_evolution(  # noqa: PLR0913
     divergence: Sequence[float],
     *,
     n_panels: int = 5,
+    steps: Sequence[int] | None = None,
+    ymax: float | None = None,
     loss_label: str | None = None,
     title: str = "",
     n_grid: int = 400,
@@ -359,16 +364,17 @@ def plot_reduction_evolution(  # noqa: PLR0913
 
     ``snapshots`` maps each step of one start to its mixture, ``divergence`` is that
     start's curve, one value per step -- a ``.path.parquet`` of ``src.run_slsqp``
-    holds both. :func:`evolution_steps` picks the panels, so the last panel is the
-    solution; each is titled with its step and divergence. The curve itself is its own
-    figure, :func:`plot_divergence_history`. Each panel shows:
+    holds both. ``steps`` picks the panels, :func:`evolution_steps` by default, and the
+    last panel is titled the solution; each is titled with its step and divergence. The
+    curve itself is its own figure, :func:`plot_divergence_history`. Each panel shows:
 
     * 1-D: the target ``p`` (grey fill) and the reduced ``q`` (blue line) with its
       components dotted, every panel on one density axis tall enough for the target and
-      every shown iterate. ``show_overlap`` adds the integrand ``p(x) q(x)`` (orange
-      fill) of the cross term ``\int p q`` both divergences reward. It is rescaled to
-      ``overlap_scale`` of each panel's height, so only its shape is meaningful: its
-      size cannot be compared between panels;
+      every shown iterate, or up to ``ymax`` to put two figures on one scale.
+      ``show_overlap`` adds the integrand ``p(x) q(x)`` (orange fill) of the cross term
+      ``\int p q`` both divergences reward. It is rescaled to ``overlap_scale`` of each
+      panel's height, so only its shape is meaningful: its size cannot be compared
+      between panels;
     * 2-D: target (blue) and reduced (red dashed) contours, each reduced component's
       ellipse and mean marked, all panels over the target's window.
 
@@ -378,9 +384,9 @@ def plot_reduction_evolution(  # noqa: PLR0913
     dim = len(target["means"][0])
     if dim not in (1, 2):
         raise ValueError(f"plot_reduction_evolution supports dim 1 or 2, got {dim}")
-    steps = [
-        step for step in evolution_steps(len(divergence), n_panels) if step in snapshots
-    ]
+    if steps is None:
+        steps = evolution_steps(len(divergence), n_panels)
+    steps = [step for step in steps if step in snapshots]
     if not steps:
         raise ValueError("no snapshot at any step of `divergence`.")
     if xlabel is None:
@@ -401,7 +407,8 @@ def plot_reduction_evolution(  # noqa: PLR0913
         q_curves = {
             step: mixture_density(snapshots[step], xs[:, None]) for step in steps
         }
-        ymax = 1.1 * max(p_curve.max(), *(q.max() for q in q_curves.values()))
+        if ymax is None:
+            ymax = 1.1 * max(p_curve.max(), *(q.max() for q in q_curves.values()))
 
     for ax, step in zip(axes[0], steps, strict=True):
         params = snapshots[step]
@@ -440,7 +447,7 @@ def plot_reduction_evolution(  # noqa: PLR0913
     if dim == 2:
         _contour_legend(axes[0, 0], target, snapshots[steps[0]])
     else:
-        axes[0, 0].legend(fontsize=8, loc="upper left", framealpha=0.9)
+        axes[0, 0].legend(fontsize=8, loc="best", framealpha=0.9)
 
     fig.suptitle(title, wrap=True)
     fig.tight_layout()
