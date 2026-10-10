@@ -168,7 +168,7 @@ def plot_slsqp_histories(  # noqa: PLR0913
     title: str,
     sub: pl.DataFrame,
     *,
-    suptitle: str = "{title}, {loss} loss: K={k_target}→{k_reduced}, dim={dim}",
+    suptitle: str = "{title}, {loss} loss: N={k_target} → M={k_reduced}, d={dim}",
     divergence_title: str = "{loss} divergence",
     divergence_ylabel: str = "Divergence",
     nise_title: str = "NISE",

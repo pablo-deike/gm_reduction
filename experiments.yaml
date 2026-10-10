@@ -866,6 +866,25 @@ toy_line_runnalls_warm_start:
   dims: [1]
   constraints: *toy_moments
 
+# The convex weights-only problem from the Runnalls reduction: its means and covariances
+# frozen, its weights optimised. No moment constraints: Runnalls already matches them, and
+# with two frozen components sum-to-one and the mean leave only its weights feasible.
+toy_line_runnalls_warm_start_convex_weights:
+  title: 'Toy Line Target from a Runnalls Warm Start, Convex Weights-Only Reduction, Hard Sum-to-One and Weight Positivity'
+  subdir: lbfgs
+  stem: reduction_toy_line_runnalls_warm_convex_weights
+  n_steps: 100
+  loss_fns: [l2, cs]
+  solver: lbfgs
+  augmented: true
+  trainable: [weights]
+  target_gen: demo_line
+  init_gen: init_spread
+  slsqp_record_path: true
+  warm_start: runnalls
+  dims: [1]
+  constraints: *toy_weights
+
 toy_circle_runnalls_warm_start:
   title: 'Toy Circular Target from a Runnalls Warm Start, Hard Sum-to-One, Weight Positivity, Mean, and Covariance Constraints'
   subdir: lbfgs
