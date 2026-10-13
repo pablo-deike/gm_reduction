@@ -88,7 +88,7 @@ def run_experiment(
 
     # Component counts go into the path (k5_to_k2/<method>/) so runs with
     # different counts never overwrite each other; k_target/k_reduced are stored in
-    # the parquet so the plot can compose the "$K=a \to K=b$" title prefix. A
+    # the parquet so the plot can compose the "$N=a \to M=b$" title prefix. A
     # generated target adds one more level (k5_to_k2/<method>/<target_gen>/) so
     # shapes never overwrite each other, while the stem — and the legacy random
     # draw's whole path — stays as it was.

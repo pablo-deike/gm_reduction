@@ -193,6 +193,8 @@ The variables in the code and in the paper have different names. The following t
 | $N$ | `k_target` | number of components in the target GM |
 | $M$ | `k_reduced` | number of components in the reduced GM |
 | $D$ | `dim` | dimension of the GM |
+| $p$ | --- | reduced GM |
+| $q$ | --- | target GM |
 
 ## Running tests
 

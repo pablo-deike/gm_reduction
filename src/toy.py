@@ -45,8 +45,8 @@ COMPONENT_SIGMAS = 2.0
 MIN_DRAWN_WEIGHT = 1e-6
 # The legend entries of a density panel (:func:`draw_density`): ``{k}`` is the mixture's
 # component count, ``{sigmas}`` ``COMPONENT_SIGMAS``.
-TARGET_LABEL = "target (K={k})"
-REDUCED_LABEL = "reduced (K={k})"
+TARGET_LABEL = "target (N={k})"
+REDUCED_LABEL = "reduced (M={k})"
 COMPONENTS_LABEL = r"reduced components (${sigmas}\sigma$)"
 
 def make_demo_target(
@@ -403,12 +403,12 @@ def plot_reduction_evolution(  # noqa: PLR0913
     )
     if dim == 1:
         xs = np.linspace(*bounds[0], n_grid)
-        p_curve = mixture_density(target, xs[:, None])
-        q_curves = {
+        q_curve = mixture_density(target, xs[:, None])
+        p_curves = {
             step: mixture_density(snapshots[step], xs[:, None]) for step in steps
         }
         if ymax is None:
-            ymax = 1.1 * max(p_curve.max(), *(q.max() for q in q_curves.values()))
+            ymax = 1.1 * max(q_curve.max(), *(p.max() for p in p_curves.values()))
 
     for ax, step in zip(axes[0], steps, strict=True):
         params = snapshots[step]
@@ -419,15 +419,15 @@ def plot_reduction_evolution(  # noqa: PLR0913
         if dim == 2:
             _draw_contours(ax, target, params, bounds, n_grid // 4)
         else:
-            q_curve = q_curves[step]
+            p_curve = p_curves[step]
             ax.fill_between(
-                xs, p_curve, color=TARGET_COLOR, label="target $p$", zorder=1
+                xs, q_curve, color=TARGET_COLOR, label="target $q$", zorder=1
             )
             if show_overlap:
-                overlap = p_curve * q_curve
+                overlap = q_curve * p_curve
                 peak = overlap.max()
                 if peak > 0:
-                    overlap = overlap / peak * p_curve.max() * overlap_scale
+                    overlap = overlap / peak * q_curve.max() * overlap_scale
                 ax.fill_between(
                     xs,
                     overlap,
@@ -437,7 +437,7 @@ def plot_reduction_evolution(  # noqa: PLR0913
                     zorder=2,
                 )
             ax.plot(
-                xs, q_curve, color=REDUCED_COLOR, lw=2.0, label="reduced $q$", zorder=3
+                xs, p_curve, color=REDUCED_COLOR, lw=2.0, label="reduced $p$", zorder=3
             )
             for component in component_densities(params, xs[:, None]):
                 ax.plot(xs, component, color=REDUCED_COLOR, lw=0.8, ls=":", zorder=3)
@@ -475,7 +475,7 @@ def plot_reduced_shapes(
             xs,
             mixture_density(target, xs[:, None]),
             color=TARGET_COLOR,
-            label=f"target (K={len(target['weights'])})",
+            label=f"target (N={len(target['weights'])})",
         )
         for index, (label, params) in enumerate(reduced.items()):
             # Every second curve dashed, so coinciding solutions stay visible.

@@ -206,7 +206,7 @@ class ExperimentSpec:
     """One experiment, parsed from a manifest entry."""
 
     name: str
-    title: str  # descriptive part only; the "$K=a \\to K=b$:" prefix is composed at run time
+    title: str  # descriptive part only; the "$N=a \\to M=b$:" prefix is composed at run time
     subdir: str  # key into dirs.json["experiments"] (the method, e.g. "lagrangian")
     stem: str
     n_steps: int

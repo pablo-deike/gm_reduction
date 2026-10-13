@@ -323,7 +323,7 @@ def plot_comparison(
     metrics: Mapping[str, str] = METRIC_LABELS,
     max_cols: int | None = None,
     *,
-    suptitle: str = "{title}: K={k_target}→{k_reduced}, dim={dim}",
+    suptitle: str = "{title}: N={k_target} → M={k_reduced}, d={dim}",
     metric_titles: Mapping[str, str] | None = None,
     xlabel: str = "",
     method_labels: Mapping[str, str] | None = None,

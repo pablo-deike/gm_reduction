@@ -51,12 +51,12 @@ for result_path in sorted(DATA_DIR.glob(f"k*_to_k*/**/*{SUFFIX}")):
 
         stem = run["stem"]
         # The parquet stores the descriptive title plus the component counts; the
-        # "$K=a \to K=b$:" prefix is composed here so it matches the run that
+        # "$N=a \to M=b$:" prefix is composed here so it matches the run that
         # produced the data.
         title = run["title"]
         k_target, k_reduced = run.get("k_target"), run.get("k_reduced")
         if k_target is not None and k_reduced is not None:
-            title = rf"GM Reduction $K={k_target} \to K={k_reduced}$: {title}"
+            title = rf"GM Reduction $N={k_target} \to M={k_reduced}$: {title}"
 
         out_dir = FIGURES_DIR / result_path.parent.relative_to(DATA_DIR)
         out_dir.mkdir(parents=True, exist_ok=True)

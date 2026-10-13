@@ -19,6 +19,8 @@ the divergences, `GmOptimizer`, and the constraint specs.
 | $N$ | `k_target` | components in the target |
 | $M$ | `k_reduced` | components in the reduced GM |
 | $D$ | `dim` | dimension |
+| $p$ | --- | reduced GM |
+| $q$ | --- | target GM |
 
 Docstrings and docs stay concise and write maths as LaTeX source — `\Sigma`,
 `x_i`, `r^*` — never Unicode `Σ` or superscripts.
