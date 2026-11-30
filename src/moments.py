@@ -41,6 +41,12 @@ against the ``O(K^2)`` Gram builds the divergence already does every step.
 
 Values are returned unclamped and unguarded: a reduced GM whose covariance has
 collapsed reports ``inf`` rather than being quietly repaired.
+
+The loops record these distances on the mixtures in their own float32, so a recorded
+value near ``10^{-7}`` is round-off of the evaluation itself: it differs between
+machines, and the covariance distance comes out in multiples of ``\varepsilon``, zero
+included. :func:`saved_moment_distances` evaluates the *saved* parameters, exact float32
+values, in float64 instead, which leaves only their storage error.
 """
 
 from __future__ import annotations
@@ -106,3 +112,21 @@ def moment_distances(
     cov_distance = eigenvalues.log().pow(2).sum().sqrt()
 
     return float(mean_distance.detach()), float(cov_distance.detach())
+
+
+def saved_moment_distances(reduced: dict, target: dict) -> tuple[float, float]:
+    r"""The mean and covariance distances of two saved mixtures, evaluated in float64.
+
+    ``reduced`` and ``target`` are stored parameter sets -- anything with ``weights``,
+    ``means`` and ``covariances`` keys, such as a results row or its ``target``. The
+    same on every machine, unlike the float32 values the loops record.
+    """
+
+    def triple(params: dict) -> tuple[Tensor, Tensor, Tensor]:
+        return tuple(
+            torch.tensor(params[key], dtype=torch.float64)
+            for key in ("weights", "means", "covariances")
+        )
+
+    reference = target_reference(*overall_moments(*triple(target)))
+    return moment_distances(reference, *overall_moments(*triple(reduced)))

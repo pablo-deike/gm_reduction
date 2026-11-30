@@ -248,7 +248,7 @@ def plot_metric_bars(
     xlabel: str = "",
     value_format: str = "%.2e",
     log: bool = True,
-    errors: Mapping[str, float] | None = None,
+    errors: Mapping[str, tuple[float, float]] | None = None,
     ax=None,
 ):
     """Bar chart of one number per method, sorted best (lowest) first.
@@ -262,38 +262,53 @@ def plot_metric_bars(
     :data:`MAX_FLAT_LABELS` bars the labels stand vertical. On a log axis a
     value of exactly ``0`` has no bar; it is labelled ``0`` at the bottom instead.
 
-    ``errors``, if given, draws a symmetric error bar per method (e.g. the
-    standard deviation across random targets/initialisations) — missing entries
-    default to 0.
+    ``errors``, if given, maps a method to the distances below and above its bar that
+    a whisker spans (e.g. the range over several starts); a method it lacks has none.
+    The value label sits above the whisker.
     """
     ordered = dict(sorted(values.items(), key=lambda item: item[1]))
     if ax is None:
         _, ax = plt.subplots(figsize=(1.6 * len(ordered) + 2, 4))
 
-    yerr = [errors.get(k, 0.0) for k in ordered] if errors is not None else None
-    bars = ax.bar(list(ordered), list(ordered.values()), yerr=yerr, capsize=4)
-    tops = [
-        value + (0.0 if yerr is None else e)
-        for value, e in zip(ordered.values(), yerr or [0.0] * len(ordered))
-    ]
+    ax.bar(list(ordered), list(ordered.values()))
+    spans = [(errors or {}).get(k, (0.0, 0.0)) for k in ordered]
+    for index, (value, (below, above)) in enumerate(
+        zip(ordered.values(), spans, strict=True)
+    ):
+        if below or above:
+            ax.errorbar(
+                index,
+                value,
+                yerr=[[below], [above]],
+                fmt="none",
+                ecolor="k",
+                elinewidth=0.8,
+                capsize=4,
+            )
+    tops = [value + above for value, (_, above) in zip(ordered.values(), spans)]
+    bottoms = [value - below for value, (below, _) in zip(ordered.values(), spans)]
     vertical = len(ordered) > MAX_FLAT_LABELS
     if log:
         ax.set_yscale("log")
         readable_log_axis(ax.yaxis)
     if not log or any(value > 0 for value in ordered.values()):
         headroom = VERTICAL_LABEL_HEADROOM if vertical else LABEL_HEADROOM
-        bottom, top = bar_limits(tops, log=log, headroom=headroom)
+        bottom, top = bar_limits([*bottoms, *tops], log=log, headroom=headroom)
         ax.set_ylim(bottom, top)
     labels = [
         "" if log and value <= 0 else value_format % value for value in ordered.values()
     ]
-    ax.bar_label(
-        bars,
-        labels,
-        padding=2,
-        fontsize=8,
-        rotation=90 if vertical else 0,
-    )
+    for index, (label, top) in enumerate(zip(labels, tops, strict=True)):
+        ax.annotate(
+            label,
+            (index, top),
+            xytext=(0, 2),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            rotation=90 if vertical else 0,
+        )
     if log:
         for index, value in enumerate(ordered.values()):
             if value == 0:
@@ -328,6 +343,7 @@ def plot_comparison(
     xlabel: str = "",
     method_labels: Mapping[str, str] | None = None,
     value_format: str = "%.2e",
+    errors: Mapping[str, Mapping[str, tuple[float, float]]] | None = None,
 ):
     """One bar chart per metric, over the methods of one experiment.
 
@@ -343,6 +359,9 @@ def plot_comparison(
     Text: ``metrics`` maps each column to its y-axis label and ``metric_titles`` to its
     panel title (none by default); ``method_labels`` renames the methods on the x axis;
     ``suptitle`` takes ``{title}``, ``{k_target}``, ``{k_reduced}`` and ``{dim}``.
+
+    ``errors`` maps a metric to :func:`plot_metric_bars`' ``errors`` of its panel, keyed
+    by the methods of ``sub``.
     """
     n_cols = min(len(metrics), max_cols or len(metrics))
     n_rows = math.ceil(len(metrics) / n_cols)
@@ -366,6 +385,10 @@ def plot_comparison(
             xlabel=xlabel,
             value_format=value_format,
             log=True,
+            errors={
+                (method_labels or {}).get(method, method): span
+                for method, span in (errors or {}).get(metric, {}).items()
+            },
             ax=ax,
         )
     fig.suptitle(

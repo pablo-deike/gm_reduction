@@ -540,6 +540,23 @@ def _classical_row(row: dict, target: dict) -> dict:
     }
 
 
+def _same_target(stored: dict | None, other: dict) -> bool:
+    """Whether two stored targets are one mixture, up to float32 rounding.
+
+    A re-run on another machine draws the same target from the same seed but may round
+    its normalised weights differently in the last bit, which ``==`` reads as another
+    target.
+    """
+    return (
+        stored is not None
+        and (stored["n_components"], stored["dim"]) == (other["n_components"], other["dim"])
+        and all(
+            np.allclose(stored[key], other[key], rtol=1e-6, atol=0.0)
+            for key in ("weights", "means", "covariances")
+        )
+    )
+
+
 def unified_experiments(
     pattern: str | Sequence[str] = "*",
     *,
@@ -559,10 +576,9 @@ def unified_experiments(
     ``pattern`` is a glob over the refinement stems (``"circle_*"``) or an explicit
     sequence of them. SLSQP rows are per experiment, so they join a refinement through
     its ``base`` -- or an experiment named like the search itself -- and component
-    counts, and only where they solved the same target; ``base`` then queries the frame
-    by experiment rather than by search. A
-    missing classical or SLSQP file is not an error: that search comes back without
-    those rows.
+    counts, and only where they solved the same target (:func:`_same_target`); ``base``
+    then queries the frame by experiment rather than by search. A missing classical or
+    SLSQP file is not an error: that search comes back without those rows.
     """
     stems = (
         sorted(path.stem for path in refine_dir.glob(f"{pattern}.parquet"))
@@ -598,7 +614,7 @@ def unified_experiments(
                 rows += [
                     {**_gradient_row(row, experiments, family="slsqp"), "stem": stem}
                     for row in pl.read_parquet(slsqp_path).iter_rows(named=True)
-                    if targets.get(row["dim"]) == row["target"]
+                    if _same_target(targets.get(row["dim"]), row["target"])
                 ]
         frames.append(pl.DataFrame(rows, infer_schema_length=None))
     return pl.concat(frames, how="diagonal_relaxed")
